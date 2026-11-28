@@ -17,7 +17,7 @@ Your work has three phases. Finish and report each phase before you start the ne
 
 | Phase | Result | Needs the warehouse |
 |---|---|---|
-| **A** | The framework is one module of the main repository. Its 91 specs pass there. | No |
+| **A** | The framework is one module of the main repository. Its 511 specs pass there. | No |
 | **B** | The real agent's new task-handler path is plugged in through an adapter, and replays made-up data end to end. | No |
 | **C** | Together with the human: the first replay of real recorded hours. | Yes |
 
@@ -75,6 +75,8 @@ git diff main...feature/sample-agent-adapter -- . ':!README.md'
 
 The commit "Plug the sample agent into the replay framework" is exactly what an agent team adds. No framework file changes in it.
 
+There is a second, much smaller example on `main`: the framework's own test agent in `replay-framework/src/test/scala/replay/fixture`. Its end-to-end spec is `cli/ReplayCommandSpec.scala`.
+
 ## 6.5 Step 1: build the reference
 
 You need JDK 21. Build both branches before you copy anything, so that you know the toolchain works and what "working" looks like.
@@ -87,7 +89,7 @@ git checkout main && ./gradlew build
 git checkout feature/sample-agent-adapter && ./gradlew build
 ```
 
-- `main` runs 91 specs, the feature branch 110. All pass.
+- `main` runs 511 specs, the feature branch 530. All pass.
 - If the laptop cannot reach Maven Central, ask the human which repository mirror to use. Do not turn off any verification.
 
 Then run the sample once and open the report it names in its last log line:
@@ -138,17 +140,19 @@ Do not connect to the warehouse in this step.
 
 6. **Set the test JVM** of this module as the reference does: time zone `UTC` (`-Duser.timezone=UTC`), no heap dumps (`-XX:-HeapDumpOnOutOfMemoryError`), 1 GB heap. `PrechecksSpec` fails in another time zone, and when heap dumps are switched on. Leave `replay.productionZone = "UTC"` in `reference.conf`: the real zone is set per agent, in phase B.
 
-7. **Run the formatter and the specs.** All 91 specs must pass. `GitWorkTreesSpec` needs `git` on the machine and cancels itself without it.
+7. **Run the formatter and the specs.** All 511 specs must pass. Two things they need from the machine:
+   - `git` on the path: `GitWorkTreesSpec` cancels itself without it.
+   - Mockito 5, or `mockito-inline` with Mockito 4: `BootstrapSpec` mocks constructors.
 
 8. **Run ArchUnit and report what it finds.** Expected findings:
    - `Bootstrap`, the `main` objects and `AdapterRegistry` are not created by Guice, because they run before the injector exists.
-   - Not every class has its own spec (section 6.10).
+   - Two files that hold only interfaces have no spec (section 6.10).
 
    Fix a finding that is a name, an import or an annotation. Report a finding that asks for another structure.
 
 9. **Do not improve the code while you port it.** No renames, no refactors, no new features. The port must be easy to compare with the reference.
 
-**Phase A is done when** the module builds, the 91 specs pass, and you have reported the formatter and ArchUnit state and every file you changed against the reference.
+**Phase A is done when** the module builds, the 511 specs pass, and you have reported the formatter and ArchUnit state and every file you changed against the reference.
 
 ## 6.8 Step 4 (phase B): plug the real agent in
 
@@ -229,7 +233,8 @@ The human approves every command in this phase before it runs (rule 4). The huma
 Do not assume more than this.
 
 - **The JDBC source has never run against a real warehouse.** Its SQL is checked by specs only.
-- **Not every class has its own spec.** The main repository asks for one spec per class. A class `X` has its own spec when `XSpec` exists. Before you write any, list the classes without one and show the list to the human. The current count is in section 4.10 of [4-code-design.md](4-code-design.md#410-known-deviations-from-the-code-rules).
+- **Two files have no spec:** `source/RunSource.scala` and `repository/WarehouseRepository.scala` hold only interfaces. Every other source file of the framework has a spec of its own.
+- **A few weak points are known and not fixed.** They are at the end of section 4.11 of [4-code-design.md](4-code-design.md#411-defects-that-the-specs-found). Do not fix them while you port (section 6.7, step 9): report the ones that block you.
 - **The pull speeds come from a model** of the warehouse, not from a measurement of this design.
 - **The code rules were followed by hand.** ArchUnit has never run on this code.
 - **Some parts are only designed**, see "Still only designed" in section 4.8 of [4-code-design.md](4-code-design.md#48-what-is-built-and-what-is-only-designed).

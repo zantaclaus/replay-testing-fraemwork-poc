@@ -176,7 +176,7 @@ The tool exits non-zero only for setup, pre-check, I/O and fatal errors. Mismatc
 ## 1.6 Housekeeping (nothing to do)
 
 - Raw rows never touch the disk uncompressed. Half-built packs are deleted on success, on failure and on interrupt (R15).
-- Sessions and reports older than 7 days are deleted when any command starts.
+- Sessions and reports older than 7 days are deleted when a `replay`, `replaySync` or `replayClean` command starts. The other commands only read.
 - Packs unused for 7 days, or outside the store cap, are deleted oldest first.
 - `./gradlew replayClean` deletes on request: one session, all sessions, the store, or everything.
 

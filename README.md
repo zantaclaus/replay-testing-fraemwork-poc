@@ -4,7 +4,7 @@ A framework that replays recorded production runs of a legacy agent through its 
 
 This repository holds the framework, its design, and a mock environment that needs no warehouse and no engine.
 
-**This branch holds the framework alone.** It builds and runs its own specs, but it needs an agent before it can replay anything. The branch `feature/sample-agent-adapter` adds a sample agent: it shows what an agent team writes to plug an agent in, and it is the end-to-end example that the documents use.
+**This branch holds the framework alone.** It builds and runs its own specs, which replay a small test agent, but it needs a real agent before it can replay anything of yours. The branch `feature/sample-agent-adapter` adds a sample agent: it shows what an agent team writes to plug an agent in, and it is the end-to-end example that the documents use.
 
 ## Documents
 
@@ -118,12 +118,12 @@ docs/                            the requirements and the design
 
 ## Status
 
-Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R15, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 91 specs on this branch. The end-to-end run on synthetic data, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
+Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R15, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 511 specs on this branch. One of them replays a small test agent end to end, worker JVMs included. The sample agent, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
 
 What is not proven:
 
 - The JDBC source has never talked to a real warehouse. Its SQL is checked by specs only.
 - The speed numbers for the pull come from a model of the warehouse.
-- Not every class has its own spec yet.
+- A few weak points that the specs showed are not fixed. They are listed at the end of [docs/4-code-design.md, section 4.11](docs/4-code-design.md#411-defects-that-the-specs-found).
 
 The full list is in [docs/4-code-design.md, section 4.8](docs/4-code-design.md#48-what-is-built-and-what-is-only-designed).

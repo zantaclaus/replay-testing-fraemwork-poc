@@ -315,13 +315,14 @@ The coverage verdict is a pure function:
 
 ## 2.13 Resume, isolation, cleanup (R11, R12, R15)
 
-- **Resume.** `session.json` records the state of every hour. Resume redoes only hours that are not done.
+- **Resume.** `session.json` records the state of every hour. Resume redoes only hours that are not done. An hour that failed leaves its summary too, so that the reports can be written again with the hour in them.
+- **"latest".** Where a command takes a session id, `latest` means the newest session of the agent named in the command, by the time it started. All agents share the sessions folder, and a session of another agent is refused.
 - **Fingerprint.** A SHA-256 over the replay runtime classpath is stored at session start. Resume recomputes it and refuses when it differs. The user then starts a new session, which reuses the store.
 - **Packs are not tied to the fingerprint**, because recorded data does not depend on the code. They are tied to the pack schema version and the adapter's data config.
 - **Isolation.** One hour, one process. A failed worker fails its hour only. The hour's runs are counted as "Couldn't replay: unit failed".
 - **Cleanup.**
   - Staging is deleted when a sync unit ends, whatever the outcome, and by a shutdown hook on interrupt.
-  - Every command first sweeps staging left by a dead process, sessions older than 7 days, and packs unused for 7 days. A dry run sweeps nothing.
+  - The commands `replay`, `replaySync` and `replayClean` first sweep staging left by a dead process, sessions older than 7 days, and packs unused for 7 days. A dry run sweeps nothing. The other commands only read, so they never delete what they are about to report or compare.
   - When a session starts and the store would outgrow its cap, packs of hours outside the session's window are evicted, oldest first. The pre-check only decides whether that makes enough room. If it does not, the session is refused and nothing is deleted.
   - With `retain=none`, a pack is deleted as soon as its replay unit ends, whatever the outcome.
 
@@ -352,10 +353,10 @@ All options are `-Preplay.<name>=...`.
 | Exit code | Meaning |
 |---|---|
 | 0 | Finished. Mismatches do not change the exit code. |
-| 10 | Setup error: bad option, unknown adapter, wrong time zone, secret-like option, data root inside git, report folder that git does not ignore, boundary without a fake. |
+| 10 | Setup error: bad option, unknown adapter, wrong time zone, secret-like option, data root inside git, report folder that git does not ignore, boundary without a fake, a new path that cannot be built, a session that cannot be read or belongs to another agent. |
 | 11 | Pre-check failed: an hour without data, not enough disk. |
 | 12 | I/O error: warehouse or disk. |
-| 13 | Resume refused: the code fingerprint changed. |
+| 13 | Resume refused: the code fingerprint changed, or the session to resume cannot be read. |
 | 20 | Fatal internal error. |
 | 130 | Interrupted. |
 
