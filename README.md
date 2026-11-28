@@ -4,7 +4,7 @@ A framework that replays recorded production runs of a legacy agent through its 
 
 This repository holds the framework, its design, and a mock environment that needs no warehouse and no engine.
 
-**This branch holds the framework alone.** It builds and runs its own specs, but it needs an agent before it can replay anything. The branch `feature/sample-agent-adapter` adds a sample agent: it shows what an agent team writes to plug an agent in, and it is the end-to-end example that the documents use.
+**This branch adds a sample agent to the framework on `main`.** It shows what an agent team writes to plug an agent in, and it is the end-to-end example that the documents use.
 
 ## Documents
 
@@ -17,9 +17,7 @@ This repository holds the framework, its design, and a mock environment that nee
 | [docs/4-code-design.md](docs/4-code-design.md) | Code layout, the contracts, the mock environment, measurements, what is built |
 | [docs/5-data-handling-notes.md](docs/5-data-handling-notes.md) | How data moves from the warehouse to the laptop, and how long it stays there |
 
-The documents use an agent named `sample` in their examples. That agent is on the branch `feature/sample-agent-adapter`.
-
-## Build
+## Quick start
 
 You need JDK 21. Everything else comes with the Gradle wrapper.
 
@@ -29,55 +27,107 @@ Build, format check and all specs (about 30 seconds):
 ./gradlew build
 ```
 
-## Plug in an agent
-
-An agent is replayed from its own Gradle module. The framework is on that module's test classpath only, never in production code. No framework change is needed.
-
-| Step | What the agent team adds |
-|---|---|
-| 1 | The module in `settings.gradle.kts`, with `testImplementation(project(":replay-framework"))` in its build file |
-| 2 | One class that implements `ReplayAdapter`: the agent's name, its data config, its production module, its task path, its coverage scope and its comparison rules |
-| 3 | One fake per downstream client. A fake answers from the recording of the current run through one framework call |
-| 4 | One line that registers the adapter: a file `META-INF/services/replay.adapter.ReplayAdapter` in the test resources |
-| 5 | One line in the module's build file that adds the seven replay commands: `apply(from = rootProject.file("gradle/replay-tasks.gradle.kts"))` |
-
-The contract is described in [docs/0-requirements.md, section 4](docs/0-requirements.md#4-adapter-contract-what-a-new-agent-provides) and [docs/4-code-design.md, section 4.5](docs/4-code-design.md#45-the-contracts). The branch `feature/sample-agent-adapter` is the worked example: its changes against this branch are exactly these five steps, plus synthetic data for the mock environment.
-
-## Commands
-
-Every command belongs to the agent's module, and every option is `-Preplay.<name>=<value>`. For example, a full replay of the last 14 days:
+Replay two small synthetic hours (about 10 seconds):
 
 ```bash
-./gradlew :<agent-module>:replay -Preplay.agent=<agent> -Preplay.days=14
+./gradlew :sample-agent:replay -Preplay.agent=sample -Preplay.from=2026112720 -Preplay.to=2026112722 -Preplay.mock.runsPerHour=600
 ```
 
-| Command | What it does |
-|---|---|
-| `replay` | Pre-checks, sync what is missing, replay every recorded run, report. Also resumes a session and repeats one hour |
-| `replayRun` | Reproduce a few recorded runs by id. Add `--debug-jvm` to attach a debugger on port 5005 |
-| `replayCompare` | Compare the results of two sessions: fixed, broken, moved |
-| `replaySync` | Only fill the local store for a window, for example overnight. Nothing is replayed |
-| `replayReport` | Write the reports of a session again, without replaying |
-| `replayProbe` | Measure how the fetch time depends on the batch size |
-| `replayClean` | Delete old data, or sessions and packs on request |
+The last log line is the path of `report.html`. Open it in a browser.
 
-The options people use most:
+- **Reports are written next to the code:** `sample-agent/build/reports/replay/<session>/`. Change the folder with `-Preplay.reportRoot=...`.
+- **Recorded data stays outside the repository:** the data root is `~/replay-data` unless you pass `-Preplay.dataRoot=...`.
 
-| For | Option | What happens |
+## Try the three loops
+
+**Outer loop: the same window again.** The hours are now in the local store, so nothing is pulled:
+
+```bash
+./gradlew :sample-agent:replay -Preplay.agent=sample -Preplay.from=2026112720 -Preplay.to=2026112722 -Preplay.mock.runsPerHour=600
+```
+
+**Inner loop: reproduce one run.** Copy a reproduce command from a group in the report, for example:
+
+```bash
+./gradlew :sample-agent:replayRun -Preplay.agent=sample -Preplay.hour=2026112720 -Preplay.runIds=r-2026112720-000346 -Preplay.mock.runsPerHour=600
+```
+
+Add `--debug-jvm` to attach a debugger on port 5005.
+
+**Middle loop: replay only the runs that were not a Match last time:**
+
+```bash
+./gradlew :sample-agent:replay -Preplay.agent=sample -Preplay.runsOf=latest -Preplay.mock.runsPerHour=600
+```
+
+**Compare two sessions** (take the session ids from the log lines or from the folder names in `sample-agent/build/reports/replay/`):
+
+```bash
+./gradlew :sample-agent:replayCompare -Preplay.agent=sample -Preplay.base=<first session id> -Preplay.head=latest
+```
+
+**Fix a planted defect and see the group disappear.** The sample handler ([AllocationHandler.scala](sample-agent/src/main/scala/sample/agent/task/AllocationHandler.scala)) has five lines marked "Planted". Fix one, replay again, and run `replayCompare`: it lists the runs that are fixed, broken or moved.
+
+**Other things to try:**
+
+| Try | Command addition | What you see |
 |---|---|---|
-| A window | `-Preplay.days=14`, or `-Preplay.from=2026112700 -Preplay.to=2026112800` | the hours to replay, in the production time zone |
 | A plan without doing anything | `-Preplay.dryRun=true` | hours to pull, estimated size |
 | Resume | `-Preplay.resume=latest` | only unfinished hours run; refused if the code changed |
-| One hour again | `-Preplay.rerun=2026112721` | that hour is repeated |
-| Only what was wrong last time | `-Preplay.runsOf=latest -Preplay.verdicts=mismatch,couldnt` | replays only those recorded runs, from the local store |
-| More or fewer warehouse queries | `-Preplay.warehouseQueries=4` | the one cap on concurrent queries |
+| The real warehouse timing | `-Preplay.mock.sourceModel.timeScale=1` | sync takes as long as [section 3.3 of the requirements](docs/0-requirements.md#33-observed-source-behaviour) says |
+| Too many warehouse queries | `-Preplay.warehouseQueries=6` | the stand-in refuses, as a real limit would |
+| A secret on the command line | `-Preplay.password=x` | refused at start-up |
+| Another time zone | `-PreplayZone=Asia/Tokyo` | refused at start-up |
 | No local store | `-Preplay.retain=none` | every pack is deleted right after its replay |
-| A small store | `-Preplay.storeMaxGb=50` | packs of older hours are evicted to make room |
 | No coverage measurement | `-Preplay.coverage=false` | replay workers start without the coverage agent |
+| Coverage in the source | open a file in the "Coverage" part of the report | every line marked as covered, partly run or never run |
 | Reports in another folder | `-Preplay.reportRoot=/some/folder` | inside a git work tree, a folder that git does not ignore is refused |
-| The stand-in warehouse in real time | `-Preplay.mock.sourceModel.timeScale=1` | sync takes as long as [section 3.3 of the requirements](docs/0-requirements.md#33-observed-source-behaviour) says |
+| A small store | `-Preplay.storeMaxGb=1` | packs of older hours are evicted to make room |
+| Production scale | drop `-Preplay.mock.runsPerHour` | about 21,000 runs and 5 GB of synthetic rows per hour |
 
-All settings, with their defaults, are in [reference.conf](replay-framework/src/main/resources/reference.conf).
+## The other commands
+
+Fill the store only, for example overnight (add `-Preplay.dryRun=true` to see the plan first):
+
+```bash
+./gradlew :sample-agent:replaySync -Preplay.agent=sample -Preplay.from=2026112700 -Preplay.to=2026112706 -Preplay.mock.runsPerHour=600
+```
+
+Measure how the fetch time depends on the batch size, here against the modelled warehouse in real time (about 3 minutes):
+
+```bash
+./gradlew :sample-agent:replayProbe -Preplay.agent=sample -Preplay.hour=2026112716 -Preplay.mock.sourceModel.timeScale=1
+```
+
+Write the reports of the latest session again without replaying:
+
+```bash
+./gradlew :sample-agent:replayReport -Preplay.agent=sample
+```
+
+Delete what is old (add `-Preplay.session=<id>`, `-Preplay.sessions=true`, `-Preplay.store=true` or `-Preplay.all=true` to delete more):
+
+```bash
+./gradlew :sample-agent:replayClean -Preplay.agent=sample
+```
+
+## How the sample agent is plugged in
+
+The changes of this branch against `main` are the five steps every agent team takes, plus synthetic data for the mock environment. No framework file is changed.
+
+| Step | What is added | Where |
+|---|---|---|
+| 1 | The module, with the framework on its test classpath only | [settings.gradle.kts](settings.gradle.kts), [sample-agent/build.gradle.kts](sample-agent/build.gradle.kts) |
+| 2 | One class that implements `ReplayAdapter`: the agent's name, its data config, its production module, its task path, its coverage scope and its comparison rules | [SampleReplayAdapter.scala](sample-agent/src/test/scala/sample/agent/replay/SampleReplayAdapter.scala) |
+| 3 | One fake per downstream client. A fake answers from the recording of the current run | [Fakes.scala](sample-agent/src/test/scala/sample/agent/replay/Fakes.scala) |
+| 4 | One line that registers the adapter | [META-INF/services/replay.adapter.ReplayAdapter](sample-agent/src/test/resources/META-INF/services/replay.adapter.ReplayAdapter) |
+| 5 | One line that adds the seven replay commands to the module | the last line of [sample-agent/build.gradle.kts](sample-agent/build.gradle.kts) |
+
+Only the sample needs the rest, because it has no real recordings:
+
+- **The agent itself:** [sample-agent/src/main](sample-agent/src/main/scala/sample/agent), a small agent with three downstream clients and five planted defects.
+- **Synthetic recordings:** [synthetic/](sample-agent/src/test/scala/sample/agent/replay/synthetic), what the legacy agent would have recorded, with a known verdict for every run.
+- **The end-to-end spec:** [SampleReplayEndToEndSpec.scala](sample-agent/src/test/scala/sample/agent/replay/SampleReplayEndToEndSpec.scala), which replays a synthetic hour through every command and checks the report.
 
 ## The real warehouse
 
@@ -93,18 +143,23 @@ export REPLAY_WAREHOUSE_PASSWORD=...
 
 Then add `-Preplay.source=jdbc -Preplay.warehouse.url=jdbc:mysql://<host>:<port>/<database>` to a command, starting with `replayProbe`. The URL must not hold a login. Table names are the settings `replay.warehouse.taskTable` and `replay.warehouse.callTable`.
 
-## Where data and reports go
+## Look inside the data
+
+Everything on disk is JSON and gzip:
+
+```bash
+gunzip -c ~/replay-data/store/sample/20261127/20/runs.jsonl.gz | head -1 | python3 -m json.tool | head -40
+```
 
 ```
 ~/replay-data/                                     recorded data and results, outside any repository
-  store/<agent>/<yyyyMMdd>/<HH>/                   runs.jsonl.gz, runs.idx, manifest.json     one pack per hour
+  store/sample/<yyyyMMdd>/<HH>/                    runs.jsonl.gz, runs.idx, manifest.json     one pack per hour
   sessions/<session>/                              session.json, resources.csv, units/<hour>/...
 
-<agent-module>/build/reports/replay/<session>/     report.html, report.md, report.json, gaps.json
+sample-agent/build/reports/replay/<session>/       report.html, report.md, report.json, gaps.json
 ```
 
-- **Recorded data stays outside the repository.** The data root is `~/replay-data` unless you pass `-Preplay.dataRoot=...`. A data root inside a git work tree is refused.
-- **Reports are written next to the code.** The build folder is in `.gitignore`, so a report is never committed. `./gradlew clean` deletes the reports, and `replayReport` writes them again.
+The build folder is in `.gitignore`, so a report is never committed. `./gradlew clean` deletes the reports, and `replayReport` writes them again.
 
 ## Layout
 
@@ -112,14 +167,16 @@ Then add `-Preplay.source=jdbc -Preplay.warehouse.url=jdbc:mysql://<host>:<port>
 engine-standin/                  stand-ins for the engine types (replay.engine)
 replay-framework/                the framework (see docs/4-code-design.md, section 4.3, for the packages)
 gradle/replay-tasks.gradle.kts   the seven replay commands, for an agent module to apply
+sample-agent/                    src/main: a small agent with three downstream clients and five planted defects
+                                 src/test: its replay adapter, fakes, synthetic legacy data, specs
 docs/                            the requirements and the design
 ```
 
 ## Status
 
-Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R15, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 91 specs on this branch. The end-to-end run on synthetic data, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
+Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R15, N1 to N7, S1 to S5) is built and runs end to end on synthetic data: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 110 specs.
 
-What is not proven:
+What is not proven here:
 
 - The JDBC source has never talked to a real warehouse. Its SQL is checked by specs only.
 - The speed numbers for the pull come from a model of the warehouse.
