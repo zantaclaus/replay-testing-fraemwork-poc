@@ -65,15 +65,16 @@ class SampleReplayEndToEndSpec extends AnyWordSpec with Matchers {
     }
   }
 
+  private def readReport(directory: Path): Report =
+    decode[Report](Files.readString(directory.resolve("report.json"))).toOption.get
+
+  // The reports of the replay sessions, in the order they were written. Session ids of the same second would
+  // sort by chance.
   private def reports: Vector[Path] =
     Using.resource(Files.list(dataRoot.resolve("sessions")))(_.iterator().asScala.toVector)
       .filter(_.getFileName.toString.head.isDigit)
-      .map(_.getFileName.toString)
-      .sorted
-      .map(reportRoot.resolve(_))
-
-  private def readReport(directory: Path): Report =
-    decode[Report](Files.readString(directory.resolve("report.json"))).toOption.get
+      .map(session => reportRoot.resolve(session.getFileName.toString))
+      .sortBy(readReport(_).createdAt)
 
   private def runsOf(report: Report, kind: ReasonKind, reason: String): Long =
     report.groups.filter(group => group.reasonKind == kind && group.reason == reason).map(_.runs).sum
