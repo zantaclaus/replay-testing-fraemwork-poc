@@ -174,6 +174,7 @@ The mock environment is everything needed to run and test the framework with no 
 | Piece | Where | What it does |
 |---|---|---|
 | Engine stand-ins | `engine-standin` | The four engine types from [the requirements, section 4](0-requirements.md#engine-types-to-code-against) |
+| A test agent of the framework | `replay-framework/src/test/scala/replay/fixture` | A very small agent that prices order lines through one downstream client, with its adapter, its fake and made-up recordings. The framework's own specs replay it, so the framework is tested end to end without the sample agent |
 | Stand-in warehouse | `replay.mock.SyntheticRunSource` | Implements `RunSource`. Makes up recorded runs on demand from a seed: no disk, repeatable, any window |
 | Source model | `replay.mock.SourceModel` | Makes every query take as long as section 3.3 says: fixed cost, cost per run, contention between streams, drift |
 | Query cap | `replay.mock.QuerySlots` | Counts concurrent queries across all worker JVMs and **refuses a query above the cap**, like a real resource limit (N2) |
@@ -287,7 +288,7 @@ What these numbers do not prove:
 | R12 isolation | **Built** | One child JVM per step; a failed hour is reported and the rest continues |
 | R13 resource evidence | **Built** | The scheduler samples its heap, the process memory of all JVMs and the disk every 5 s. Every worker samples its heap every 2 s. `resources.csv`, and four charts of at most 600 points with the line broken at gaps. Process memory comes from `ps` (macOS and Linux) |
 | R14 pre-checks | **Built** | Hours with data, free disk, store cap. The pre-check deletes nothing, also not on a dry run |
-| R15 cleanup | **Built** | No raw rows on disk. Staging removed on every outcome and on interrupt. When a command starts: sessions older than 7 days, packs unused for 7 days, staging of a dead process. `replayClean` on request |
+| R15 cleanup | **Built** | No raw rows on disk. Staging removed on every outcome and on interrupt. When `replay`, `replaySync` or `replayClean` starts: sessions older than 7 days, packs unused for 7 days, staging of a dead process. `replayClean` on request |
 | N1 speed | **Built**, measured on the mock | Section 4.7 |
 | N2 warehouse load | **Built** | One setting. The stand-in refuses queries above the cap |
 | N3 memory | **Built** | Fixed heap per JVM, streaming everywhere |
@@ -303,7 +304,7 @@ What these numbers do not prove:
 | JDBC data source | **Built, never run against a real warehouse** | Three queries, each filtered on `datadate` and `hour`, nothing sorted or grouped on the server. Specs check the SQL text, the bound values and the row mapping with Mockito on the JDBC types. The dialect and the column types of the real warehouse still have to be confirmed |
 | Commands | **Built**, all seven | `replay`, `replaySync`, `replayRun`, `replayCompare`, `replayReport`, `replayProbe`, `replayClean` |
 | Middle loop | **Built** | `-Preplay.runsOf=<session> -Preplay.verdicts=...` replays only the runs that were not a Match |
-| Specs | 26 spec classes, 110 tests | Core logic, coverage on an instrumented fixture, the source reader, the git check, JDBC, cleanup, and the end-to-end path with every command. Not yet one spec per class |
+| Specs | **Built**: 83 spec classes and 511 tests in the framework, 2 spec classes and 19 tests in the sample agent | Every source file of the framework has a spec of its own, except two that hold only interfaces. The framework has an end-to-end spec on a small test agent of its own (`ReplayCommandSpec`), and the sample agent has another |
 
 ### Compiler noise the coverage gap list leaves out
 
@@ -324,7 +325,6 @@ On the sample agent this turns 10 reported lines into the 3 real ones: a catalog
 - One streaming query per hour instead of id batches (decision D2, option C). Only worth building if the probe says the fixed cost still dominates.
 - Packs that store the OUTPUT state as a delta of the INPUT state, or zstd (decision D3). Only if disk becomes the limit.
 - A run-time tripwire for boundaries that are looked up lazily (R4).
-- One spec per class.
 - Process memory on Windows (`ps` does not exist there; the chart then shows a gap).
 
 ## 4.9 Moving the code into the real repository
@@ -340,7 +340,7 @@ On the sample agent this turns 10 reported lines into the 3 real ones: a catalog
 
 What we expect to break:
 
-- **ArchUnit rules.** The code follows the rules by hand, not by a tool. Likely findings: bootstrap objects (`Bootstrap`, the `main` objects, `AdapterRegistry`) are not created by Guice, because they run before the injector exists; a few classes do not have a spec yet.
+- **ArchUnit rules.** The code follows the rules by hand, not by a tool. Likely findings: bootstrap objects (`Bootstrap`, the `main` objects, `AdapterRegistry`) are not created by Guice, because they run before the injector exists; two files that hold only interfaces have no spec.
 - **The test runner.** This build runs ScalaTest through `scalatest-junit-runner`. Use the repository's own way.
 - **Production modules with eager singletons.** Replay builds the real production injector. A module that opens a connection at start-up would try to do so. Such a binding needs a replay override.
 - **Boundaries not named by convention.** The audit finds boundaries by name (`*Client`, `*Proxy`, `*Repository`). Another convention is one setting (`replay.wiring.boundarySuffixes`).
@@ -358,5 +358,45 @@ What we expect to break:
 | Named arguments | Followed for Scala calls with more than one argument. Java APIs cannot take them |
 | Injected dependencies named by their full type | Followed (`replaySettings: ReplaySettings`, `packReader: PackReader`) |
 | Positive conditions | Followed: no `if (!x)` in the main sources |
-| One spec per class | Not yet: 24 of the 85 source files of the framework have a spec of their own. Many of the others are covered only by the end-to-end spec of the sample agent |
+| One spec per class | Followed. Two files have none, because they hold only interfaces with nothing to assert: `source/RunSource.scala` and `repository/WarehouseRepository.scala` |
 | Few libraries | Every addition is listed in [3-decisions.md](3-decisions.md#libraries-the-framework-adds), plus `circe-literal` in specs |
+
+## 4.11 Defects that the specs found
+
+Writing a spec for every class showed about 30 defects in the main code. They are fixed, each with a spec, except the weak points at the end of this section.
+
+### What was fixed
+
+| Area | What was wrong | Now |
+|---|---|---|
+| Comparison | A masked value (`***`) was reported as changed when a call matched its recording by shape only | It matches anything, as it does in `CallMatcher` |
+| Wiring | A new path that Guice cannot build passed the start-up audit, and the run then threw | The audit refuses it at start-up. An object that fails to build during a run makes that run a Mismatch, "new-path error" |
+| Replay | An exception in the replay of one run was reported as "bad pack" and ended the hour without a summary | The run is reported as "unit failed", and the hour goes on (R12) |
+| Replay | After a timeout, a failed rebuild of the object graph lost its reason | Every later run reports the reason |
+| Replay | An interrupted run left its recording open | The recording is closed, and the worker ends |
+| Pack reader | A damaged index line could ask for more memory than the runs file is long | It is a bad record of that run only |
+| Pack writer | `finish` deleted the old pack before the new one was in place. `append` without an open pack dropped the line. `start` on an open pack left the first one behind | The old pack is put aside and comes back when the move fails. `append` is refused. The open pack is given up |
+| Sessions | "latest" was the greatest session name of all agents | The newest session of this agent, by the time it started. A session of another agent, or of another schema version, is refused |
+| Sessions | A session that cannot be read ended as "resume refused" in every command | Only `--resume` does that. The other commands give a set-up error (exit code 10) |
+| Reports | A report that was written again showed a sync time of 0 and left out an hour that failed | It equals the first report. A failed hour leaves its summary on disk |
+| Results | A result line that cannot be read was dropped | The read fails and names the line |
+| `replayCompare` | It ran no pre-checks (S1) | It runs the same pre-checks as the other commands |
+| `replayRun` | A fetch by id left an empty staging folder | Staging is removed whatever the outcome |
+| Warehouse rows | A row kind that is not INPUT or OUTPUT was read as INPUT | The sync of the hour fails and names the kind and the run |
+| Language of the machine | Keys, ids, paths and reports followed the locale of the JVM | They use one format on every machine. `Bootstrap` sets the same for the log lines |
+| Resources | `stop` did not wait for a sample that was being written, and a resumed session lost its earlier samples | It waits, and a resumed session goes on in the same file |
+| Scheduler | The thread pools stayed up when a worker future threw | They are shut down in every case |
+| Settings | Only four limits were checked | Six more groups of limits are checked at start-up |
+| Stand-in warehouse | Made-up runs repeated from hour to hour. A fetch by id invented a run for any id. A slot stayed taken when a sleeping query was interrupted. Two instances in one JVM could give a slot the same name | Each is fixed |
+| Fingerprint | Names and contents went into the digest without their lengths | The lengths are part of it |
+
+Two of these changes show to a user: a session of an older build cannot be resumed (its fingerprint was made another way, and the code changed anyway), and the made-up data of the stand-in warehouse differs from before.
+
+### What is not fixed
+
+- **The label of an order difference** reads `quota.reserve.before notifier.notify`, with a dot before "before" (`compare/CallComparer.scala`). It is only how the text looks.
+- **The stand-in warehouse at its cap** (`mock/QuerySlots.scala`): a slot is taken first and counted after, so several processes that arrive together can all be refused. It errs on the safe side.
+- **Three specs expect Unix:** `WorkerLauncherSpec` expects exit code 137 after a kill. They pass on macOS and Linux, not on Windows.
+- **The HTML page** compares a rule status with the literal "approved", because the page cannot read the Scala constant.
+- **Branches that no spec reaches** without a change of main code: a write that fails in the middle of a pack, the move of a finished pack that fails, the scheduler's pools after a worker future throws, an empty environment variable, the missing page template, and the shutdown hooks.
+- **`ReplayModule`** is not tested with the real warehouse source, because no spec may use it.

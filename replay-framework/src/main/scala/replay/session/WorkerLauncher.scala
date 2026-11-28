@@ -30,7 +30,7 @@ class WorkerLauncher @Inject() (
     Try {
       val directory = dataLayout.unitDirectory(session = session, hour = hour)
       Files.createDirectories(directory)
-      val log = directory.resolve(s"$step.log")
+      val log = dataLayout.stepLog(session = session, hour = hour, step = step)
       val arguments = replayOptions.updated(name = "step", value = step).updated(name = "hour", value = hour.key)
         .updated(name = "session", value = session).asArguments
       // R6: only the replay step runs code under test, so only it is measured.

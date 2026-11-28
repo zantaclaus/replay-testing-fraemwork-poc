@@ -75,6 +75,8 @@ class ProductionWiring @Inject() (
   private def audit(injector: Injector): Either[ReplayError, Unit] = {
     val faked: Set[Class[_]] = replayAdapter.boundaryFakes.flatMap(fake => Seq(fake.boundary, fake.fake)).toSet
     val roots = engineWiring.roots(replayAdapter.taskPath).toList.map(root => Key.get(root): Key[_])
+    // Guice finds a missing binding only when it is asked for the class. Ask now, not in the middle of a run.
+    val unbuildable = roots.flatMap(root => Try(injector.getBinding(root)).failed.toOption.map(_.getMessage.trim))
     val unfaked = reach(injector = injector, pending = roots, seen = Set.empty)
       .map(_.getTypeLiteral.getRawType: Class[_])
       .filter(isBoundary)
@@ -82,7 +84,13 @@ class ProductionWiring @Inject() (
       .map(_.getName)
       .toVector
       .sorted
-    if (unfaked.isEmpty) Right(())
+    if (unbuildable.nonEmpty)
+      Left(
+        ReplayError.Setup(
+          s"the new path of '${replayAdapter.name}' cannot be built: ${unbuildable.distinct.mkString("; ")}"
+        )
+      )
+    else if (unfaked.isEmpty) Right(())
     else Left(ReplayError.Setup(s"boundary without a fake: ${unfaked.mkString(", ")}. Add a fake to the adapter"))
   }
 

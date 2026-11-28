@@ -175,12 +175,12 @@ docs/                            the requirements and the design
 
 ## Status
 
-Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R15, N1 to N7, S1 to S5) is built and runs end to end on synthetic data: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 110 specs.
+Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R15, N1 to N7, S1 to S5) is built and runs end to end on synthetic data: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 530 specs: 511 of the framework and 19 of the sample agent.
 
 What is not proven here:
 
 - The JDBC source has never talked to a real warehouse. Its SQL is checked by specs only.
 - The speed numbers for the pull come from a model of the warehouse.
-- Not every class has its own spec yet.
+- A few weak points that the specs showed are not fixed. They are listed at the end of [docs/4-code-design.md, section 4.11](docs/4-code-design.md#411-defects-that-the-specs-found).
 
 The full list is in [docs/4-code-design.md, section 4.8](docs/4-code-design.md#48-what-is-built-and-what-is-only-designed).

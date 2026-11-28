@@ -3,6 +3,7 @@ package replay.store
 import com.google.inject.Inject
 import com.google.inject.Singleton
 import java.nio.file.Path
+import java.util.Locale
 import replay.adapter.ReplayAdapter
 import replay.config.ReplaySettings
 import replay.model.HourId
@@ -16,7 +17,8 @@ class DataLayout @Inject() (replaySettings: ReplaySettings, replayAdapter: Repla
 
   def storeRoot: Path = dataRoot.resolve("store").resolve(replayAdapter.name)
 
-  def packDirectory(hour: HourId): Path = storeRoot.resolve(hour.datadate).resolve(f"${hour.hour}%02d")
+  def packDirectory(hour: HourId): Path =
+    storeRoot.resolve(hour.datadate).resolve("%02d".formatLocal(Locale.ROOT, hour.hour))
 
   def stagingRoot: Path = dataRoot.resolve("staging")
 
@@ -27,6 +29,10 @@ class DataLayout @Inject() (replaySettings: ReplaySettings, replayAdapter: Repla
   def sessionDirectory(session: String): Path = sessionsRoot.resolve(session)
 
   def unitDirectory(session: String, hour: HourId): Path = sessionDirectory(session).resolve("units").resolve(hour.key)
+
+  // The output of the worker JVM that ran one step ("sync" or "replay") of one hour.
+  def stepLog(session: String, hour: HourId, step: String): Path =
+    unitDirectory(session = session, hour = hour).resolve(s"$step.log")
 
   def reportRoot: Path = replaySettings.reportRoot
 
@@ -43,7 +49,6 @@ object DataLayout {
   val ManifestFile = "manifest.json"
   val ResultsFile = "results.jsonl.gz"
   val UnitFile = "unit.json"
-  val WorkerLog = "worker.log"
   val SessionFile = "session.json"
   val WantedFile = "wanted-runs.txt"
   val CoverageFile = "coverage.exec"

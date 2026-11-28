@@ -1,6 +1,7 @@
 package replay.cli
 
 import cats.data.EitherT
+import java.util.Locale
 import com.google.inject.Guice
 import replay.adapter.AdapterRegistry
 import replay.config.ReplayOptions
@@ -27,7 +28,7 @@ object Bootstrap {
     val log = ReplayLogger.of(command)
     val code = run(arguments = arguments.toSeq, command = command).fold(
       error => {
-        log.error(s"${error.getClass.getSimpleName.toUpperCase}: ${error.message}")
+        log.error(s"${error.getClass.getSimpleName.toUpperCase(Locale.ROOT)}: ${error.message}")
         error.exitCode
       },
       _ => ExitCode.Ok
@@ -35,7 +36,9 @@ object Bootstrap {
     sys.exit(code.code)
   }
 
-  def run(arguments: Seq[String], command: Class[_ <: Command]): Either[ReplayError, Unit] =
+  def run(arguments: Seq[String], command: Class[_ <: Command]): Either[ReplayError, Unit] = {
+    // The log lines of the tool read the same on every machine: 1,234.5 and never 1.234,5.
+    Locale.setDefault(Locale.ROOT)
     for {
       options <- ReplayOptions.parse(arguments)
       agent <- options.require("agent")
@@ -53,4 +56,5 @@ object Bootstrap {
         .map[ReplayError](error => ReplayError.Fatal(s"$error"))
         .flatten
     } yield ()
+  }
 }

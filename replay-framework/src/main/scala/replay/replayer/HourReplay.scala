@@ -16,6 +16,7 @@ import replay.model.GroupSummary
 import replay.model.HourId
 import replay.model.Reason
 import replay.model.ReasonKind
+import replay.model.RecordedRun
 import replay.model.ReplayError
 import replay.model.RunRef
 import replay.model.RunResult
@@ -48,7 +49,7 @@ class HourReplay @Inject() (
       )
       _ <- Using(resultsWriter(output.resolve(DataLayout.ResultsFile))) { results =>
         packReader.read(pack = pack, wanted = entry => wanted.forall(_.contains(entry.runId))) { record =>
-          val result = record.fold(unreadable, runReplayer.replay)
+          val result = record.fold(unreadable, replayOne)
           results.write(result.asJson.noSpaces)
           results.newLine()
           tally.add(result)
@@ -64,10 +65,25 @@ class HourReplay @Inject() (
   }
 
   private def unreadable(record: BadRecord): RunResult =
+    couldnt(runId = record.runId, reason = Reason(kind = ReasonKind.BadInput, detail = "unreadable recorded run"))
+
+  // R12: a run that makes the replayer itself fail is reported and does not stop the hour.
+  // Only the kind of the failure is kept: its message could hold recorded data.
+  private def replayOne(run: RecordedRun): RunResult =
+    Try(runReplayer.replay(run)).fold(
+      error =>
+        couldnt(
+          runId = run.runId,
+          reason = Reason(kind = ReasonKind.UnitFailed, detail = s"the replay failed: ${error.getClass.getSimpleName}")
+        ),
+      identity
+    )
+
+  private def couldnt(runId: String, reason: Reason): RunResult =
     RunResult(
-      runId = record.runId,
+      runId = runId,
       verdict = Verdict.CouldntReplay,
-      reason = Reason(kind = ReasonKind.BadInput, detail = "unreadable recorded run"),
+      reason = reason,
       differences = Vector.empty,
       ruleHits = Vector.empty,
       proposedRuleHits = Vector.empty,

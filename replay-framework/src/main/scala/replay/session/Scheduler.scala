@@ -2,6 +2,9 @@ package replay.session
 
 import com.google.inject.Inject
 import com.google.inject.Singleton
+import io.circe.syntax.EncoderOps
+import java.nio.file.Files
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -21,6 +24,7 @@ import scala.concurrent.Await
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
 import scala.concurrent.duration.Duration
+import scala.util.Try
 
 // Runs the hours of a session through two queues with separate limits:
 // sync (at most maxConcurrentQueries, N2) and replay (at most `workers`). An hour is replayed as soon as its pack is ready.
@@ -57,9 +61,8 @@ class Scheduler @Inject() (
         hour -> result
       }(syncQueue)
     }
-    val synced = Await.result(collect(pending)(syncQueue), Duration.Inf)
-    syncPool.shutdown()
-    synced
+    try Await.result(collect(pending)(syncQueue), Duration.Inf)
+    finally syncPool.shutdown()
   }
 
   def run(
@@ -75,24 +78,33 @@ class Scheduler @Inject() (
     val progress = new Scheduler.Progress(total = hours.size)
 
     val pending = hours.map { hour =>
-      val fromStore = packReader.exists(dataLayout.packDirectory(hour))
       sync(hour = hour, session = session, replayOptions = replayOptions)(syncQueue)
         .map {
           case Right(_) =>
-            replay(hour = hour, session = session, expectedRuns = expectedRuns, replayOptions = replayOptions).copy(
-              fromStore = fromStore
+            replay(hour = hour, session = session, expectedRuns = expectedRuns, replayOptions = replayOptions)
+          case Left(reason) =>
+            HourOutcome(
+              hour = hour,
+              summary = failedSummary(
+                hour = hour,
+                session = session,
+                reason = reason,
+                runs = expectedRuns.getOrElse(hour, 0L)
+              ),
+              manifest = None,
+              fromStore = false
             )
-          case Left(reason) => failed(hour = hour, reason = reason, expectedRuns = expectedRuns)
         }(replayQueue)
         .map { outcome =>
           log.info(progress.line(outcome))
           outcome
         }(replayQueue)
     }
-    val outcomes = Await.result(collect(pending)(replayQueue), Duration.Inf)
-    syncPool.shutdown()
-    replayPool.shutdown()
-    outcomes
+    try Await.result(collect(pending)(replayQueue), Duration.Inf)
+    finally {
+      syncPool.shutdown()
+      replayPool.shutdown()
+    }
   }
 
   private def collect[A](pending: Vector[Future[A]])(implicit queue: ExecutionContext): Future[Vector[A]] =
@@ -130,26 +142,36 @@ class Scheduler @Inject() (
         )
         .fold(
           reason =>
-            UnitSummary.failed(
+            failedSummary(
               hour = hour,
+              session = session,
               reason = reason,
-              expectedRuns = manifest.fold(expectedRuns.getOrElse(hour, 0L))(_.runs)
+              runs = manifest.fold(expectedRuns.getOrElse(hour, 0L))(_.runs)
             ),
           identity
         )
     }
     // R15: without a store, the pack is deleted as soon as its replay ended, whatever the outcome.
     if (replaySettings.retainPacks) () else PackWriter.deleteTree(pack)
-    HourOutcome(hour = hour, summary = summary, manifest = manifest, fromStore = false)
-  }
-
-  private def failed(hour: HourId, reason: String, expectedRuns: Map[HourId, Long]): HourOutcome =
     HourOutcome(
       hour = hour,
-      summary = UnitSummary.failed(hour = hour, reason = reason, expectedRuns = expectedRuns.getOrElse(hour, 0L)),
-      manifest = None,
-      fromStore = false
+      summary = summary,
+      manifest = manifest,
+      fromStore = resultsReader.fromStore(session = session, hour = hour)
     )
+  }
+
+  // A failed hour leaves its summary on disk too, so that the reports can be written again later with the hour in
+  // them. Resume ignores a summary that is not done, and runs the hour again.
+  private def failedSummary(hour: HourId, session: String, reason: String, runs: Long): UnitSummary = {
+    val summary = UnitSummary.failed(hour = hour, reason = reason, expectedRuns = runs)
+    Try {
+      val directory = dataLayout.unitDirectory(session = session, hour = hour)
+      Files.createDirectories(directory)
+      Files.writeString(directory.resolve(DataLayout.UnitFile), summary.asJson.noSpaces)
+    }.failed.foreach(error => log.warn(s"cannot write the summary of the failed hour ${hour.key}: $error"))
+    summary
+  }
 }
 
 object Scheduler {
@@ -165,7 +187,7 @@ object Scheduler {
       runs.addAndGet(outcome.summary.runs)
       Verdict.all.foreach(verdict => counts(verdict).addAndGet(outcome.summary.verdicts.getOrElse(verdict.name, 0L)))
       val shares = Verdict.all.map { verdict =>
-        f"${verdict.title.toLowerCase} ${counts(verdict).get * 100.0 / math.max(1L, runs.get)}%.2f%%"
+        f"${verdict.title.toLowerCase(Locale.ROOT)} ${counts(verdict).get * 100.0 / math.max(1L, runs.get)}%.2f%%"
       }
       val state = outcome.summary.failure.fold("")(reason => s" · FAILED: $reason")
       f"hour ${outcome.hour.key} done (${done.incrementAndGet()}%d/$total%d) · ${runs.get}%,d runs · ${shares.mkString(" · ")}$state"

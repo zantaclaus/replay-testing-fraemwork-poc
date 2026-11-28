@@ -43,14 +43,15 @@ class ReplayReportCommand @Inject() (
         hours <- state.hours.foldLeft[Either[String, Vector[HourId]]](Right(Vector.empty)) { (parsed, key) =>
           parsed.flatMap(known => HourId.parse(key).map(known :+ _))
         }.left.map(ReplayError.Fatal(_))
-        // Only hours that a worker finished are in the report. The store may have lost a pack since: that is fine.
+        // Every hour that ended is in the report, a failed one too. An hour that never started has no summary.
+        // The store may have lost a pack since: that is fine.
         outcomes = hours.flatMap { hour =>
           resultsReader.summary(session = state.session, hour = hour).map { summary =>
             HourOutcome(
               hour = hour,
               summary = summary,
               manifest = packReader.manifest(dataLayout.packDirectory(hour)).toOption,
-              fromStore = true
+              fromStore = resultsReader.fromStore(session = state.session, hour = hour)
             )
           }
         }
@@ -69,5 +70,6 @@ class ReplayReportCommand @Inject() (
   private def earlierWallMs(session: String): Long =
     Try(Files.readString(dataLayout.reportDirectory(session).resolve(DataLayout.ReportFile))).toOption
       .flatMap(text => decode[Report](text).toOption)
+      .filter(_.schemaVersion == Report.SchemaVersion)
       .fold(0L)(_.timings.wallMs)
 }

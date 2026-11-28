@@ -17,13 +17,12 @@ import scala.util.Using
 class QuerySlots @Inject() (replaySettings: ReplaySettings) {
 
   private val directory = replaySettings.dataRoot.resolve("mock-warehouse").resolve("slots")
-  private val sequence = new AtomicLong(0)
   private val pid = ProcessHandle.current().pid()
 
   def acquire(): Either[ReplayError, Path] =
     Try {
       Files.createDirectories(directory)
-      Files.createFile(directory.resolve(s"$pid-${sequence.incrementAndGet()}"))
+      Files.createFile(directory.resolve(s"$pid-${QuerySlots.sequence.incrementAndGet()}"))
     }.toEither.left
       .map(error => ReplayError.Io(s"stand-in warehouse cannot take a query slot: ${error.getMessage}"))
       .flatMap { slot =>
@@ -56,4 +55,9 @@ class QuerySlots @Inject() (replaySettings: ReplaySettings) {
         false
       }
     }
+}
+
+object QuerySlots {
+  // One counter for the whole JVM: two instances must never give the same name to a slot.
+  private val sequence = new AtomicLong(0)
 }

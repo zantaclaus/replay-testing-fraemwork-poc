@@ -7,6 +7,7 @@ import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneId
+import java.util.Locale
 import replay.compare.DifferenceRenderer
 import replay.compare.RuleEngine
 import replay.config.ReplaySettings
@@ -201,7 +202,7 @@ class Prechecks @Inject() (
     existing.fold(0L)(directory => Files.getFileStore(directory).getUsableSpace)
   }
 
-  private def gb(bytes: Long): String = f"${bytes.toDouble / BytesPerGb}%.1f"
+  private def gb(bytes: Long): String = "%.1f".formatLocal(Locale.ROOT, bytes.toDouble / BytesPerGb)
 }
 
 object Prechecks {

@@ -36,13 +36,15 @@ class EngineWiring @Inject() () {
   def runTask[S](injector: Injector, path: TaskPath, state: S)(implicit
       executionContext: ExecutionContext
   ): Future[TaskRun[S]] = {
-    val inputMapper = injector.getInstance(path.inputMapper).asInstanceOf[TaskInputMapper[S, Any]]
-    val handler = injector.getInstance(path.handler).asInstanceOf[TaskHandler[Future, Any, Any]]
-    val outputMapper = injector.getInstance(path.outputMapper).asInstanceOf[TaskOutputMapper[S, Any]]
-
-    def attempt(number: Int): Future[TaskRun[S]] =
+    def attempt(
+        number: Int,
+        inputMapper: TaskInputMapper[S, Any],
+        handler: TaskHandler[Future, Any, Any],
+        outputMapper: TaskOutputMapper[S, Any]
+    ): Future[TaskRun[S]] =
       Future(handler.handle(inputMapper.toInput(state))).flatten.flatMap {
-        case (TaskOutcome.Retry(_), _) if number <= path.maxRetries => attempt(number + 1)
+        case (TaskOutcome.Retry(_), _) if number <= path.maxRetries =>
+          attempt(number = number + 1, inputMapper = inputMapper, handler = handler, outputMapper = outputMapper)
         case (outcome, output) =>
           Future(
             TaskRun(
@@ -53,7 +55,16 @@ class EngineWiring @Inject() () {
           )
       }
 
-    attempt(1)
+    // The three objects are built inside the Future: when one cannot be built, the task fails, not the caller.
+    Future {
+      (
+        injector.getInstance(path.inputMapper).asInstanceOf[TaskInputMapper[S, Any]],
+        injector.getInstance(path.handler).asInstanceOf[TaskHandler[Future, Any, Any]],
+        injector.getInstance(path.outputMapper).asInstanceOf[TaskOutputMapper[S, Any]]
+      )
+    }.flatMap { case (inputMapper, handler, outputMapper) =>
+      attempt(number = 1, inputMapper = inputMapper, handler = handler, outputMapper = outputMapper)
+    }
   }
 
   private def mustImplement(candidate: Class[_], engineType: Class[_]): Option[String] =
