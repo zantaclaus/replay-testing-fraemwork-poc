@@ -1,0 +1,209 @@
+# 3. Decisions: options, pros and cons
+
+Each decision lists the options we considered, then the choice. The architecture in [2-architecture.md](2-architecture.md) is the sum of these choices.
+
+## D1. How to make a 14-day window practical
+
+This is the main decision. The others follow from it.
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Keep today's pipeline, tune it** (larger batches, caps as settings) | Smallest change. No data kept on the laptop. | Every code change still pulls 1 to 2 TB. The network alone needs about 4 h per session. The warehouse load repeats every time. |
+| **B. Local pack store: pull once, replay many** | A code change costs only the replay (about an hour for 14 days). One run reproduces in seconds. Each hour loads the warehouse once per engineer. A new session after a code change is cheap. | Needs 100 to 400 GB of local disk for 14 days. Production data stays on the laptop longer. The first sync is still long. |
+| **C. Shared snapshot** (a nightly export to shared storage, or a team cache) | One pull for the whole team. Fastest for each engineer. | Breaks S1 (data stays on the developer's laptop). New infrastructure and access control. |
+| **D. Sample the window** | Fast. | Breaks R1 (no sampling). |
+
+**Decision: B**, plus the tuning from A for the pull itself. `retain=none` gives the disk profile of A for people who cannot keep a store.
+
+## D2. How to pull from the warehouse
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. 500 run ids per `IN (...)` query** (today) | Known behaviour. | Pays the fixed query cost about 42 times per hour of data. |
+| **B. Larger id batches, size is a setting (default 2,000), payloads compressed on arrival** | 1.8x to 4x faster by the source model. Same SQL shape. Heap stays bounded. | The gain depends on the real fixed cost. The warehouse may limit `IN` list length. |
+| **C. One streaming query per hour** (join on the hour's run ids), group rows locally with spill files | Pays the fixed cost once per hour per table. | Rows arrive unordered and an hour is 4 to 7.5 GB, so grouping needs spill files. One long query fails as a whole. The join cost on this warehouse is unknown. |
+| **D. Server-side export to files** | Fastest in theory. | Needs warehouse features and rights beyond a read-only login. Data leaves through another channel (S1). |
+
+**Decision: B now.** `replayProbe` measures the real fixed and per-run cost. If the fixed cost still dominates at 2,000, add C. It fits behind the same `RunSource` interface, so nothing else changes.
+
+## D3. Pack format (how recorded runs are stored locally)
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Raw JSONL batch files** (today) | Simplest. | 5 to 10x larger. No way to read one run alone. |
+| **B. JSONL with one gzip member per run, plus an index** | Readable with `gunzip` and `jq`. One run can be read alone. JDK only, no new library. | gzip is slower and weaker than zstd. Input and output state are both stored in full. |
+| **C. Custom binary format, OUTPUT stored as a delta of INPUT** | About 40% smaller. | Not inspectable. More code and more risk in the one place that must be exact. |
+| **D. Embedded database** (SQLite, RocksDB, H2) | Indexing for free. | A new library. Opaque files. No real need. |
+
+**Decision: B.** Add the delta from C only if the store cap forces it. zstd would be one more library.
+
+## D4. Process model
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. One JVM, threads** | Simplest. No start-up cost. | One out-of-memory or one stuck handler stops everything (R12). All hours share one 1 GB heap. Coverage cannot be split per hour. |
+| **B. Scheduler plus one child JVM per unit step** (same as today) | Real isolation. One coverage file per hour. Resume is trivial. | Each hour pays a JVM start and warm-up (a few seconds out of 1 to 2 minutes). |
+| **C. Scheduler plus a pool of long-lived workers with a work protocol** | Warm JVMs, no restart cost. | A protocol and supervision code. Leaks carry over between hours. |
+
+**Decision: B.** Move to C only if measurements show the start-up cost matters.
+
+## D5. Unit of work
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. One hour** | Matches the partitions and the "every hour has data" pre-check. 336 units for 14 days. Easy to say what is done. | Uneven sizes: the late-evening hour is almost 2x the average. |
+| **B. A fixed number of runs** | Even sizes. | Needs all run ids first. Does not match partitions. "Which hours are done?" becomes hard. |
+| **C. One day** | Few units. | 100 GB units. One failure loses a day. Poor parallelism. |
+
+**Decision: A.**
+
+## D6. How a fake gets the right recording
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. A new injector per run, with fresh fakes** | Pure. No shared state. | Building an injector costs milliseconds, times millions of runs. Production singletons are rebuilt every run. |
+| **B. Singleton fakes that read a per-run `CurrentRecording`** | One injector per worker. A fake is an ordinary Guice class of a few lines. | Needs "one run at a time per worker" (true by D4). A late call after a timeout must be cut off: the recording is closed and the worker rebuilds its injector. |
+| **C. Fakes generated by the framework from the recorded calls** | Nothing to write. | Only the agent team knows how method arguments map to the recorded request JSON. Magic, and hard to debug. |
+
+**Decision: B.**
+
+## D7. How a call is matched to a recording
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Strict order:** the n-th call must be the n-th recording | Simplest. | Any harmless reorder becomes a mismatch. Parallel calls have no stable order. |
+| **B. First unused call with the same dependency, method and exact request** | Strict. | A changed request value shows as "unrecorded call". The engineer cannot see what changed. |
+| **C. Two steps:** exact first, then same shape, marked "changed" | Still answered only from this run's recording. A changed request shows as a value diff. | When several calls share a shape, the same-shape answer may be the wrong one. It is marked "changed", so it is visible. |
+
+**Decision: C.** Order is checked only for pairs the adapter names.
+
+## D8. Coverage
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. JaCoCo agent on every replay worker, then merge** (same as today) | A library the project already uses. Exact lines. One file per hour keeps resume simple. | Agent overhead of a few percent. |
+| **B. Offline instrumentation of the agent classes** | No agent. | Build complexity. The classes under test are no longer the production classes (R4). |
+| **C. One long-lived agent with remote dumps** | No per-JVM files. | Does not fit one JVM per unit. |
+
+**Decision: A.**
+
+## D9. Reports
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Static HTML tables written by Scala** | No JavaScript. | No filters or paging (R8 needs them). |
+| **B. Self-contained HTML:** embedded JSON, a little plain JavaScript, hand-written inline SVG charts | Filters and paging, works offline, no library. | Hand-written JavaScript and SVG to maintain. |
+| **C. A local web server or notebook** | Rich. | More moving parts. Not self-contained. |
+
+**Decision: B.** The JSON report is the source of truth. Markdown and HTML render the same model.
+
+The page is laid out as a small application: a navigation on the left and one view at a time (overview, runs that are not a Match, rules, coverage, resources, hours). It is still one file with no network use: the icons are drawn in the page, the fonts are the system fonts, and the part of the address after `#` selects the view.
+
+The content keeps a fixed width and stands in the middle, under a top bar that spans the window. On a large screen the reader can switch the content to the full width of the window. A chart is drawn at the real width of its card and drawn again when that width changes, so its text keeps one size on a phone and on a very large screen.
+
+## D10. The stand-in warehouse (mock environment)
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. A synthetic source that generates rows on demand from a seed, and applies the source model** (fixed cost, per-run cost, contention, drift) | No disk. Deterministic. Any window size. Reproduces the timing of section 3.3. Can enforce the N2 cap. | Does not test SQL text. |
+| **B. Generate partition files on disk and read them** | Closer to tables. | 5.7 GB per synthetic hour, 45 GB for the 8-hour benchmark. |
+| **C. An embedded SQL database** (H2 in MySQL mode) | Tests SQL. | One more library. The dialect differs from the warehouse anyway. |
+| **D. A MySQL-protocol server in Docker** | Tests the JDBC path end to end. | Needs Docker. Still not the warehouse dialect. |
+
+**Decision: A** for specs and benchmarks. The SQL of the JDBC source gets a spec with Mockito on the JDBC types. D is an optional later check.
+
+## D11. Where the engine stand-ins live
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Inside the framework module** | Two modules, as the requirements say. | The sample agent's production code would depend on the framework, which C2 forbids. |
+| **B. A tiny separate module `engine-standin`** | Mirrors reality: engine types come from the engine. Delete the module when moving the code. | Three modules instead of two. |
+
+**Decision: B.** The framework is still one module.
+
+## D12. What happens to a pack after its replay
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Always delete** (today) | Least data on the laptop. Smallest disk. | Every session pulls again. |
+| **B. Keep, with a size cap and a 7-day unused limit** | Everything in D1. | Production data stays on the laptop for days. |
+| **C. Keep until deleted by hand** | Simplest. | Unbounded. Breaks N4 and R15. |
+
+**Decision: B by default, A with `retain=none`.** This is a policy choice for the organisation (open question 1).
+
+## D13. Where the reports are written
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Under the data root**, in the session folder | Nothing of a session is ever inside a repository. | Hard to find. The IDE does not show it. It is far from the code it talks about. |
+| **B. Next to the code, in the build folder of the agent's module** | Where test and coverage reports already are. One click in the IDE. | The folder is inside the git work tree, so S1 needs a guard. `./gradlew clean` deletes the reports. |
+| **C. Next to the code, in a folder of its own** (for example `replay-reports/`) | Survives `clean`. | Needs a new ignore entry in every repository. Easy to commit by mistake. |
+
+**Decision: B.** Recorded data and results stay under the data root. Only the report moves, and a report holds no raw payload (S2). The guard: when the report folder is inside a git work tree, the tool asks git whether it ignores the folder and refuses to start when it does not. `replayReport` writes the reports of a session again after a `clean`.
+
+## D14. How coverage is shown in the source
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. A gap list only** (class, file, line) | Small. | The reader has to open each file and find the line. Not what people expect from a coverage report. |
+| **B. JaCoCo's own HTML report** | Familiar. No code to write. | Needs one more JaCoCo module. It does not know the Scala noise filter, so it marks lines the gap list calls fine, and the two would disagree. Many files instead of one page. |
+| **C. Our own source view inside the report page** | Same line states as the gap list and the verdict. One self-contained page. A gap opens its file at its line. | The source of the scope is copied into the report. A little more JavaScript. |
+
+**Decision: C.** The gap list stays, as the flat list for tools (`gaps.json`).
+
+## D15. The syntax of a rule's path pattern
+
+A rule does not search a document. The comparison has already found the differences, each with its path, and a rule only has to say which paths it covers.
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. JSONPath** (`$.history[*].at`) | Known to many. Filters on values (`[?(@.event == 'x')]`). | It selects nodes from one document, but a difference may be a key that one side does not have. It needs a library with its own JSON model, or our own parser. Filters, slices and `..` make it hard to prove that a rule cannot hide a whole state. It has no place for the call part of a rule. |
+| **B. The path the report prints, with wildcards** (`state:/history/*/at`, `call:quota.reserve:request/traceId`) | The engineer copies a path from a report group and replaces an index with `*`. Matching is a walk over a few segments. "Too wide" is a check of ten lines. One syntax for states and calls. | Our own small syntax. No filter on values. A key that contains `/`, or is named `*`, cannot be written. |
+| **C. A regular expression on the path** | No parser. | Easy to write too wide, hard to review, and "too wide" cannot be checked. |
+
+**Decision: B.** `*` is one key or index, `**` is any depth, and a pattern covers everything below it. If a rule ever needs a condition on a value, add that as a separate field of the rule.
+
+## Where this design differs from the current system
+
+| Area | Current system | This design | Why |
+|---|---|---|---|
+| Data lifetime | fetch, replay, delete, per chunk | pull once into a store, replay many times | N1 |
+| Stage coupling | fetch, replay, report chained per chunk | sync and replay are separate queues with separate limits | replay while syncing; N2 applies only to sync |
+| Local format | JSONL batch files | one gzip member per run, an index, a manifest | size, single-run access |
+| Raw data on disk | until the chunk is done | never: compressed on arrival | N4, R15 |
+| Parallelism | 4, fixed in code, for everything | two settings: warehouse queries (4) and replay workers (cores) | N2, known weak spot |
+| Batch size | 500, not exposed on the pipeline | a setting, default 2,000 | the query cost is mostly fixed |
+| Resume | reruns unfinished chunks from their fetch | reruns only the missing step; packs survive | R11 |
+| After a code change | resume refused, pull everything again | resume refused, new session reuses the store | R11 without the cost |
+| Reproduce one run | fetch by id | read from the store; fetch by id only as a fallback | R9, the inner loop |
+| Re-check a fix | full pipeline | replay only the non-Match runs of a session | the middle loop |
+| Call matcher | first unused call with the same keys | exact first, then same shape marked "changed" | R5 needs "changed" |
+| Missing fake | fails the run | also found at start-up by a graph audit | fail in seconds, not after hours |
+| Report step | a third JVM per chunk | done by the replay worker (`unit.json`) | fewer processes |
+| Build plugin | Kotlin plugin | none: `JavaExec` tasks, all logic in Scala `main` classes | C1 |
+| Commands | `replayFetch`, `replayCoverage` | `replaySync`, `replayProbe`; coverage is part of `replay` and `replayReport` | follows the two halves |
+| Words | "run" means two things | "recorded run" and "session" | clarity |
+
+## Libraries the framework adds
+
+| Library | Needed for | Note |
+|---|---|---|
+| `co.helmethair:scalatest-junit-runner` (test runtime only) | Lets Gradle's `test` task run ScalaTest specs | Replace with whatever the real repository already uses |
+| Spotless Gradle plugin | `./gradlew spotlessApply` with Scalafmt | A build plugin, not a library |
+| `org.jacoco:org.jacoco.core` and the agent runtime jar | Merge and analyse coverage in Scala; the agent jar is started on every replay worker | Both are part of JaCoCo |
+| ASM (`org.ow2.asm`), which JaCoCo brings along | Read bytecode to find the code scalac generates, so the gap list is free of compiler noise | No new download: it is a dependency of JaCoCo |
+| `com.mysql:mysql-connector-j` | The MySQL-protocol JDBC driver | Its protobuf dependency is excluded |
+| `com.github.luben:zstd-jni` (optional) | Smaller and faster packs | Not needed. Only if disk becomes the limit |
+
+Not added: an embedded database, Docker, a logging library. The logging helper uses the JDK's `System.Logger`. In the real repository, point it at the project logging helper.
+
+## Open questions
+
+1. **Data policy:** is a local store with a size cap and a 7-day unused limit acceptable under S1 and R15? If not, the default becomes `retain=none`.
+2. **Disk budget:** how many GB may the store use on a developer laptop?
+3. **Warehouse:** the real fixed and per-run query cost (`replayProbe`), and the longest allowed `IN` list.
+4. **"Covered":** is an empty gap list the bar, or a threshold?
+5. **Error share (R7):** we count replay errors and failed units. Do missing data and out-of-scope runs count too?
+6. **Boundaries (R4):** is "a type named `*Client`, `*Proxy` or `*Repository`" the right way to find boundaries in the dependency graph?
+7. **Engine:** how does the real engine pass the request context and apply retries? Only `EngineWiring` depends on the answer.
+8. **Guice annotations:** `javax.inject`, `jakarta.inject` or `com.google.inject`? The framework uses `com.google.inject`, which works on every Guice version.
