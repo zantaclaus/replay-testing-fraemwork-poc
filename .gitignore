@@ -1,0 +1,10 @@
+.gradle/
+build/
+.idea/
+*.iml
+.bsp/
+.metals/
+.vscode/
+# Replay data must never be in the repository (S1). The tool also refuses a data root inside a git work tree.
+replay-data/
+.DS_Store

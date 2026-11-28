@@ -1,0 +1,115 @@
+package replay.mock
+
+import cats.data.EitherT
+import com.google.inject.Inject
+import com.google.inject.Singleton
+import java.util.SplittableRandom
+import replay.adapter.ReplayAdapter
+import replay.config.ReplaySettings
+import replay.model.HourId
+import replay.model.ReplayError
+import replay.source.FetchSummary
+import replay.source.RowSink
+import replay.source.RunSource
+import scala.concurrent.ExecutionContext
+import scala.concurrent.Future
+import scala.util.Try
+
+// The stand-in warehouse. It makes up recorded runs on demand from a seed, so it needs no disk and is repeatable,
+// and it takes as long as the source model says the real warehouse would.
+@Singleton
+class SyntheticRunSource @Inject() (
+    replaySettings: ReplaySettings,
+    replayAdapter: ReplayAdapter,
+    sourceModel: SourceModel,
+    querySlots: QuerySlots
+)(implicit executionContext: ExecutionContext)
+    extends RunSource {
+
+  private val RunIdPattern = "r-(\\d{10})-(\\d+)".r
+
+  override def countRuns(hour: HourId): EitherT[Future, ReplayError, Long] =
+    EitherT(Future(
+      query(modelledMs = sourceModel.countMs)(Right(SyntheticRunSource.runsIn(
+        hour = hour,
+        replaySettings = replaySettings
+      ).toLong))
+    ))
+
+  override def fetchRuns(hour: HourId, batchSize: Int, sink: RowSink): EitherT[Future, ReplayError, FetchSummary] = {
+    val runIds = (0 until SyntheticRunSource.runsIn(hour = hour, replaySettings = replaySettings)).toVector
+      .map(index => SyntheticRunSource.runId(hour = hour, index = index))
+    fetch(hour = hour, runIds = runIds, batchSize = batchSize, sink = sink)
+  }
+
+  override def fetchRunsById(
+      hour: HourId,
+      runIds: Vector[String],
+      sink: RowSink
+  ): EitherT[Future, ReplayError, FetchSummary] =
+    fetch(hour = hour, runIds = runIds, batchSize = math.max(1, runIds.size), sink = sink)
+
+  private def fetch(
+      hour: HourId,
+      runIds: Vector[String],
+      batchSize: Int,
+      sink: RowSink
+  ): EitherT[Future, ReplayError, FetchSummary] =
+    EitherT(Future {
+      SyntheticAgent.find(replayAdapter.name).flatMap { agent =>
+        runIds.grouped(batchSize).foldLeft[Either[ReplayError, FetchSummary]](Right(FetchSummary(
+          runs = 0,
+          queries = 0
+        ))) {
+          (fetched, batch) =>
+            for {
+              summary <- fetched
+              _ <- query(modelledMs = streams => sourceModel.fetchMs(runs = batch.size, activeStreams = streams)) {
+                Right(batch.foreach(runId => deliver(agent = agent, hour = hour, runId = runId, sink = sink)))
+              }
+              _ <- sink.batchDone(batch)
+            } yield FetchSummary(runs = summary.runs + batch.size, queries = summary.queries + 1)
+        }
+      }
+    })
+
+  // Rows arrive unordered from the real warehouse, so the stand-in delivers calls first and task rows reversed.
+  private def deliver(agent: SyntheticAgent, hour: HourId, runId: String, sink: RowSink): Unit =
+    runId match {
+      case RunIdPattern(_, index) =>
+        val random = SyntheticRunSource.randomFor(hour = hour, index = index.toInt, replaySettings = replaySettings)
+        val run = agent.run(runId = runId, hour = hour, random = random, payloadKb = replaySettings.mock.payloadKb)
+        run.callRows.reverse.foreach(sink.callRow)
+        run.taskRows.reverse.foreach(sink.taskRow)
+      case _ => ()
+    }
+
+  // Holds a query slot for as long as the modelled query takes. The time already spent making up rows counts.
+  private def query[A](modelledMs: Int => Double)(body: => Either[ReplayError, A]): Either[ReplayError, A] =
+    querySlots.acquire().flatMap { slot =>
+      val started = System.currentTimeMillis()
+      val result = Try(body).toEither.left
+        .map[ReplayError](error => ReplayError.Io(s"stand-in warehouse failed: $error"))
+        .flatten
+      val remaining = sourceModel.sleepMs(modelledMs(querySlots.active)) - (System.currentTimeMillis() - started)
+      if (remaining > 0) Thread.sleep(remaining)
+      querySlots.release(slot)
+      result
+    }
+}
+
+object SyntheticRunSource {
+
+  def runId(hour: HourId, index: Int): String = f"r-${hour.key}-$index%06d"
+
+  // The same seed, hour and index always give the same recorded run.
+  def randomFor(hour: HourId, index: Int, replaySettings: ReplaySettings): SplittableRandom =
+    new SplittableRandom(replaySettings.mock.seed * 1000003L + hour.key.toLong * 131L + index.toLong)
+
+  // Traffic follows the day: the busiest hour is late evening, as in production.
+  def runsIn(hour: HourId, replaySettings: ReplaySettings): Int = {
+    val dayCurve = 1.0 + 0.6 * math.cos(2 * math.Pi * (hour.hour - 22) / 24.0)
+    val jitter = 0.95 + 0.1 * new SplittableRandom(replaySettings.mock.seed + hour.key.toLong).nextDouble()
+    math.max(1, math.round(replaySettings.mock.runsPerHour * dayCurve * jitter).toInt)
+  }
+}

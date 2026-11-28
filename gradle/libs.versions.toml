@@ -1,0 +1,30 @@
+[versions]
+scala = "2.13.16"
+cats = "2.12.0"
+circe = "0.14.10"
+guice = "6.0.0"
+typesafeConfig = "1.4.3"
+scalatest = "3.2.19"
+mockito = "5.14.2"
+scalatestJunitRunner = "0.2.0"
+junitPlatform = "1.11.4"
+jacoco = "0.8.12"
+scalafmt = "3.8.3"
+mysqlConnector = "8.4.0"
+
+[libraries]
+scala-library = { module = "org.scala-lang:scala-library", version.ref = "scala" }
+cats-core = { module = "org.typelevel:cats-core_2.13", version.ref = "cats" }
+circe-core = { module = "io.circe:circe-core_2.13", version.ref = "circe" }
+circe-generic = { module = "io.circe:circe-generic_2.13", version.ref = "circe" }
+circe-parser = { module = "io.circe:circe-parser_2.13", version.ref = "circe" }
+circe-literal = { module = "io.circe:circe-literal_2.13", version.ref = "circe" }
+guice = { module = "com.google.inject:guice", version.ref = "guice" }
+typesafe-config = { module = "com.typesafe:config", version.ref = "typesafeConfig" }
+scalatest = { module = "org.scalatest:scalatest_2.13", version.ref = "scalatest" }
+mockito-core = { module = "org.mockito:mockito-core", version.ref = "mockito" }
+scalatest-junit-runner = { module = "co.helmethair:scalatest-junit-runner", version.ref = "scalatestJunitRunner" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junitPlatform" }
+junit-platform-engine = { module = "org.junit.platform:junit-platform-engine", version.ref = "junitPlatform" }
+mysql-connector = { module = "com.mysql:mysql-connector-j", version.ref = "mysqlConnector" }
+jacoco-core = { module = "org.jacoco:org.jacoco.core", version.ref = "jacoco" }

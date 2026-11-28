@@ -1,0 +1,1094 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replay report</title>
+<style>
+  /* Colours. Light is the base, dark follows the system unless the reader picks a theme. */
+  /* The four verdict colours (teal, violet, rose, amber) are the team's choice, one step per mode. Both sets pass the
+     palette validator's checks for telling neighbours apart and for contrast. The dark steps are lighter than its
+     dark-mode band on purpose. */
+  :root {
+    color-scheme: light;
+    --plane: #f9f9f7; --surface: #fcfcfb; --raised: #f0efec; --ink: #0b0b0b; --ink-2: #52514e; --muted: #6f6e69;
+    --hair: rgba(11, 11, 11, .10); --hair-strong: rgba(11, 11, 11, .18);
+    --grid: #e1e0d9; --axis: #c3c2b7; --axis-ink: #898781; --accent: #2a78d6; --series-1: #2a78d6;
+    --match: #0d9488; --expected: #7c3aed; --mismatch: #e11d48; --couldnt: #d97706;
+    --shadow: 0 6px 24px rgba(11, 11, 11, .12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --plane: #0d0d0d; --surface: #1a1a19; --raised: #262624; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #94928b;
+      --hair: rgba(255, 255, 255, .10); --hair-strong: rgba(255, 255, 255, .18);
+      --grid: #2c2c2a; --axis: #383835; --axis-ink: #898781; --accent: #3987e5; --series-1: #3987e5;
+      --match: #14b8a6; --expected: #a78bfa; --mismatch: #fb7185; --couldnt: #fbbf24;
+      --shadow: 0 6px 24px rgba(0, 0, 0, .5);
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --plane: #0d0d0d; --surface: #1a1a19; --raised: #262624; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #94928b;
+    --hair: rgba(255, 255, 255, .10); --hair-strong: rgba(255, 255, 255, .18);
+    --grid: #2c2c2a; --axis: #383835; --axis-ink: #898781; --accent: #3987e5; --series-1: #3987e5;
+    --match: #14b8a6; --expected: #a78bfa; --mismatch: #fb7185; --couldnt: #fbbf24;
+    --shadow: 0 6px 24px rgba(0, 0, 0, .5);
+  }
+  /* A mark takes its colour from the verdict or line state it stands for. Text never does. */
+  .k-match, .k-covered, .k-ok { --kind: var(--match); }
+  .k-expected, .k-info { --kind: var(--expected); }
+  .k-mismatch, .k-neverRun, .k-bad { --kind: var(--mismatch); }
+  .k-couldnt, .k-partlyRun, .k-warn { --kind: var(--couldnt); }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--plane); color: var(--ink); font: 13.5px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  h1 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.015em; margin: 0; }
+  h2 { font-size: 14.5px; font-weight: 600; margin: 0; }
+  a { color: inherit; }
+  .muted { color: var(--muted); }
+  .ink-2 { color: var(--ink-2); }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .icon { display: inline-flex; flex: none; }
+  .icon svg { display: block; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Shell: navigation on the left, one view at a time on the right. */
+  .app { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100vh; }
+  .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 16px 12px 14px; border-right: 1px solid var(--hair); overflow-y: auto; }
+  .brand { display: flex; align-items: center; gap: 9px; padding: 2px 10px 18px; font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
+  .brand .logo { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: var(--ink); color: var(--plane); }
+  .nav { display: grid; gap: 2px; }
+  .nav a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; color: var(--ink-2); text-decoration: none; white-space: nowrap; }
+  .nav a:hover { background: var(--raised); color: var(--ink); }
+  .nav a[aria-current="page"] { background: var(--raised); color: var(--ink); font-weight: 550; }
+  .nav .count { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .nav-label { padding: 18px 10px 6px; font-size: 11.5px; color: var(--muted); }
+  .swatch { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--kind); }
+  .side-foot { margin-top: auto; padding-top: 16px; }
+  .session { border: 1px solid var(--hair); border-radius: 10px; padding: 11px 12px; background: var(--surface); }
+  .session .label { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .session .id { margin-top: 2px; overflow-wrap: anywhere; }
+  .session .line { margin-top: 6px; font-size: 12px; color: var(--ink-2); }
+
+  .top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 32px; background: var(--plane); border-bottom: 1px solid var(--hair); }
+  .agent { display: flex; align-items: center; gap: 8px; font-weight: 550; }
+  .agent .badge { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--raised); border: 1px solid var(--hair); font-size: 11.5px; font-weight: 650; text-transform: uppercase; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border: 1px solid var(--hair); border-radius: 6px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+  .chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--kind, var(--muted)); }
+  .crumb { color: var(--muted); }
+  .top .space { flex: 1; }
+  .seg { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--hair); border-radius: 8px; background: var(--surface); }
+  .seg button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; padding: 3px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+  .seg button:hover { color: var(--ink); }
+  .seg button[aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 550; }
+  .seg .count { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+
+  /* The content keeps a fixed width and stands in the middle. The reader can switch it to the full width of the window,
+     where tables and source code gain from the room. The top bar always spans the window. */
+  main { max-width: 1280px; margin-inline: auto; padding: 28px 32px 72px; }
+  :root[data-width="full"] main { max-width: none; }
+  /* Up to this width a compact page looks the same as a full one, so the switch is not shown. */
+  @media (max-width: 1600px) { #width { display: none; } }
+  .view-head { margin-bottom: 22px; }
+  .view-head p { margin: 6px 0 0; color: var(--muted); }
+  .card { background: var(--surface); border: 1px solid var(--hair); border-radius: 12px; min-width: 0; }
+  .card-head { display: flex; align-items: baseline; gap: 12px; padding: 15px 18px 0; }
+  .card-head .more { margin-left: auto; font-size: 12.5px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+  .card-head .more:hover { color: var(--ink); }
+  .card-sub { padding: 2px 18px 0; color: var(--muted); font-size: 12.5px; }
+  .card-body { padding: 14px 18px 18px; }
+  .grid { display: grid; gap: 16px; margin-top: 16px; }
+  .grid.wide-narrow { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
+  .grid.charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (min-width: 2200px) { .grid.charts { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .stack { display: grid; gap: 16px; align-content: start; }
+
+  /* Key numbers: one card, a hairline between the tiles. */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); background: var(--surface); border: 1px solid var(--hair); border-radius: 12px; overflow: hidden; }
+  .tile { padding: 16px 18px 15px; min-width: 0; box-shadow: 1px 0 0 var(--hair), 0 1px 0 var(--hair); }
+  .tile .icon { color: var(--kind, var(--muted)); }
+  .tile .label { margin-top: 10px; font-size: 12.5px; color: var(--ink-2); }
+  .tile .value { margin-top: 1px; font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -.02em; }
+  .tile .sub { font-size: 12px; color: var(--muted); }
+  .split { display: flex; gap: 2px; height: 8px; }
+  .split span { display: block; height: 100%; border-radius: 4px; background: var(--kind); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--ink-2); }
+  .legend > span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+  .legend .mark { display: inline-block; min-width: 18px; text-align: center; border-radius: 4px; font-weight: 700; color: var(--kind); background: color-mix(in srgb, var(--kind) 20%, transparent); }
+
+  /* Sign-off list: a mark with its own shape, a line of fact, a line of detail. */
+  .checks { display: grid; gap: 14px; }
+  .check { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; }
+  .check .state { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--kind); background: color-mix(in srgb, var(--kind) 18%, transparent); }
+  .check .fact { font-weight: 550; }
+  .check .detail { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .facts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 16px; }
+  .facts dt { color: var(--ink-2); }
+  .facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  dl { margin: 0; }
+  .big { font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -.02em; }
+
+  /* Tables */
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+  th { font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+  th.num, td.num { text-align: right; }
+  th:first-child, td:first-child { padding-left: 18px; }
+  th:last-child, td:last-child { padding-right: 18px; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tr.click { cursor: pointer; }
+  tr.click:hover, tr.open { background: color-mix(in srgb, var(--raised) 60%, transparent); }
+  tr.detail td { background: var(--plane); padding: 16px 18px 18px; }
+  .tag { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+  .reason { overflow-wrap: anywhere; }
+  .pill { display: inline-block; padding: 0 8px; border: 1px solid var(--hair-strong); border-radius: 999px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+  select, input[type="search"] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--hair-strong); border-radius: 8px; padding: 5px 10px; }
+  input[type="search"] { flex: 1 1 240px; min-width: 0; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--hair-strong); border-radius: 8px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: var(--raised); }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .btn.solid { background: var(--ink); color: var(--plane); border-color: var(--ink); }
+  label.check-box { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); white-space: nowrap; }
+  .pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px 18px; border-top: 1px solid var(--hair); }
+  .pager .info { margin-right: auto; }
+  .block-label { font-size: 12px; color: var(--muted); margin: 14px 0 6px; }
+  .block-label:first-child { margin-top: 0; }
+  .cmd { display: flex; gap: 8px; align-items: flex-start; }
+  .cmd code { flex: 1; padding: 7px 10px; border: 1px solid var(--hair); border-radius: 8px; background: var(--surface); overflow-wrap: anywhere; }
+  .inner { border: 1px solid var(--hair); border-radius: 8px; background: var(--surface); overflow-x: auto; }
+  .inner td { padding: 6px 10px; }
+  .inner td:first-child { padding-left: 10px; }
+  .ids { max-height: 108px; overflow: auto; padding: 7px 10px; border: 1px solid var(--hair); border-radius: 8px; background: var(--surface); overflow-wrap: anywhere; color: var(--ink-2); }
+  .empty { padding: 28px 18px; text-align: center; color: var(--muted); }
+
+  /* Charts */
+  .chart { position: relative; }
+  .chart svg { display: block; max-width: 100%; touch-action: none; }
+  .chart .gridline { stroke: var(--grid); stroke-width: 1; }
+  .chart .axis { stroke: var(--axis); stroke-width: 1; }
+  .chart .tick { fill: var(--axis-ink); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .chart .band { fill: var(--raised); }
+  .chart .bar { fill: var(--kind); }
+  .chart .series { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .marker { fill: var(--series-1); stroke: var(--surface); stroke-width: 2; }
+  .chart .peak { fill: var(--ink); font-size: 11.5px; }
+  .chart .cross { stroke: var(--axis-ink); stroke-width: 1; }
+  .tip { position: absolute; z-index: 2; pointer-events: none; min-width: 150px; background: var(--surface); color: var(--ink); border: 1px solid var(--hair-strong); border-radius: 9px; padding: 8px 11px; font-size: 12.5px; white-space: nowrap; box-shadow: var(--shadow); }
+  .tip strong { display: block; font-weight: 600; margin-bottom: 4px; }
+  .tip .row { display: flex; align-items: center; gap: 7px; }
+  .tip .row .value { margin-left: auto; padding-left: 14px; font-variant-numeric: tabular-nums; }
+  .tip .foot { margin-top: 4px; color: var(--muted); }
+  .tip .key { display: inline-block; width: 12px; height: 2px; background: var(--series-1); }
+
+  /* Coverage: the files on the left, the source of one file on the right. */
+  .cover { display: grid; grid-template-columns: 320px minmax(0, 1fr); }
+  .files { border-right: 1px solid var(--hair); min-width: 0; }
+  .files .controls { padding: 12px; margin: 0; border-bottom: 1px solid var(--hair); }
+  .file-list { max-height: max(480px, calc(100vh - 270px)); overflow-y: auto; }
+  .file { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px solid var(--hair); padding: 10px 14px; cursor: pointer; }
+  .file:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); }
+  .file[aria-current="true"] { background: var(--raised); }
+  .file .name { display: flex; gap: 10px; align-items: baseline; }
+  .file .name .share { margin-left: auto; color: var(--ink-2); font-family: system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+  .file .package { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file .split { height: 4px; margin-top: 7px; }
+  .file .split span { border-radius: 2px; }
+  .source-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 11px 14px; border-bottom: 1px solid var(--hair); }
+  .source-head .path { flex: 1 1 200px; font-weight: 600; overflow-wrap: anywhere; }
+  .source-head .legend { flex-basis: 100%; order: 3; }
+  .source { max-height: max(480px, calc(100vh - 270px)); overflow: auto; }
+  .source table { width: auto; min-width: 100%; }
+  .source td { border: 0; padding: 0 10px; line-height: 1.65; white-space: pre; tab-size: 2; }
+  .source td.src-number { width: 1%; padding-left: 14px; text-align: right; color: var(--muted); user-select: none; }
+  .source td.src-mark { width: 1%; padding: 0 7px; text-align: center; font-weight: 700; color: var(--kind); user-select: none; }
+  .source tr[class*="k-"] .src-mark, .source tr[class*="k-"] .src-code { background: color-mix(in srgb, var(--kind) 17%, transparent); }
+  .source tr.target .src-number { color: var(--ink); font-weight: 700; box-shadow: inset 3px 0 0 var(--accent); }
+
+  section[hidden] { display: none; }
+  @media (max-width: 1000px) {
+    .grid.wide-narrow, .grid.charts, .cover { grid-template-columns: minmax(0, 1fr); }
+    .files { border-right: 0; border-bottom: 1px solid var(--hair); }
+    .file-list { max-height: 260px; }
+  }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--hair); }
+    .side-foot, .nav-label, #verdictNav { display: none; }
+    .nav { grid-auto-flow: column; overflow-x: auto; }
+    .top { position: static; flex-wrap: wrap; height: auto; padding: 10px 16px; }
+    .top .space { display: none; }
+    main { padding-left: 16px; padding-right: 16px; }
+  }
+  @media print {
+    .side, .top, .pager .btn, .controls { display: none; }
+    .app { display: block; }
+    main, :root[data-width="full"] main { max-width: none; padding: 0; }
+    section[hidden] { display: block; margin-top: 32px; }
+    .source, .file-list, .ids { max-height: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="logo" data-icon="replay"></span><span>Replay</span></div>
+    <nav class="nav" id="nav" aria-label="Parts of the report">
+      <a href="#overview" data-view="overview"><span data-icon="overview"></span>Overview</a>
+      <a href="#groups" data-view="groups"><span data-icon="groups"></span>Not a Match<span class="count" id="navGroups"></span></a>
+      <a href="#rules" data-view="rules"><span data-icon="rules"></span>Rules<span class="count" id="navRules"></span></a>
+      <a href="#coverage" data-view="coverage"><span data-icon="coverage"></span>Coverage<span class="count" id="navCoverage"></span></a>
+      <a href="#resources" data-view="resources"><span data-icon="resources"></span>Resources</a>
+      <a href="#hours" data-view="hours"><span data-icon="hours"></span>Hours<span class="count" id="navHours"></span></a>
+    </nav>
+    <div class="nav-label">Runs by verdict</div>
+    <nav class="nav" id="verdictNav" aria-label="Runs by verdict"></nav>
+    <div class="side-foot">
+      <div class="session">
+        <div class="label">Session</div>
+        <div class="id mono" id="sessionId"></div>
+        <div class="line" id="sessionWindow"></div>
+        <div class="line muted" id="sessionCreated"></div>
+      </div>
+    </div>
+  </aside>
+
+  <div>
+    <header class="top">
+      <div class="agent"><span class="badge" id="agentBadge"></span><span id="agentName"></span></div>
+      <span class="chip" id="sourceChip"></span>
+      <span class="crumb">/</span>
+      <span id="crumb"></span>
+      <span class="space"></span>
+      <div class="seg" id="width" role="group" aria-label="Page width"></div>
+      <div class="seg" id="theme" role="group" aria-label="Theme"></div>
+    </header>
+
+    <main>
+      <section id="view-overview">
+        <div class="view-head"><h1>Replay report</h1><p id="subtitle"></p></div>
+        <div class="tiles" id="tiles"></div>
+        <div class="card" style="margin-top: 16px">
+          <div class="card-body">
+            <div class="split" id="verdictSplit" role="img"></div>
+            <div class="legend" id="verdictLegend" style="margin-top: 11px"></div>
+          </div>
+        </div>
+        <div class="grid wide-narrow">
+          <div class="card">
+            <div class="card-head"><h2 id="trendTitle"></h2><a class="more" href="#hours">Hours as a table</a></div>
+            <div class="card-sub" id="trendSub"></div>
+            <div class="card-body">
+              <div class="legend" id="trendLegend" style="margin-bottom: 8px"></div>
+              <div class="chart" id="trend"></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Sign-off</h2></div>
+            <div class="card-sub">What a reviewer checks before this migration ships</div>
+            <div class="card-body"><div class="checks" id="checks"></div></div>
+          </div>
+        </div>
+        <div class="grid wide-narrow">
+          <div class="card">
+            <div class="card-head"><h2>Largest groups</h2><a class="more" href="#groups" id="allGroups"></a></div>
+            <div class="card-sub">Runs that are not a Match, grouped by reason</div>
+            <div class="scroll" style="margin-top: 8px"><table>
+              <thead><tr><th>Reason</th><th>Verdict</th><th class="num">Runs</th><th class="num">Share</th></tr></thead>
+              <tbody id="topGroups"></tbody>
+            </table></div>
+          </div>
+          <div class="stack">
+            <div class="card">
+              <div class="card-head"><h2>Coverage</h2><a class="more" href="#coverage">Open the source</a></div>
+              <div class="card-body" id="coverageCard"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h2>Time and memory</h2><a class="more" href="#resources">Charts</a></div>
+              <div class="card-body"><dl class="facts" id="costFacts"></dl></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-groups" hidden>
+        <div class="view-head"><h1>Runs that are not a Match</h1><p>Every such run belongs to one group. A group is all runs with the same reason. Open a group for the command that reproduces it.</p></div>
+        <div class="controls">
+          <div class="seg" id="verdictSeg" role="group" aria-label="Verdict"></div>
+          <select id="kindFilter" aria-label="Kind of reason"></select>
+          <input id="search" type="search" placeholder="Filter by reason, path, dependency, rule or hour">
+        </div>
+        <div class="card">
+          <div class="scroll"><table>
+            <thead><tr><th>Verdict</th><th>Reason</th><th class="num">Runs</th><th class="num">Share</th><th>First hour</th><th>Last hour</th></tr></thead>
+            <tbody id="groups"></tbody>
+          </table></div>
+          <div class="pager"><span id="pageInfo" class="muted info"></span><button class="btn" id="prev">Previous</button><button class="btn" id="next">Next</button></div>
+        </div>
+      </section>
+
+      <section id="view-rules" hidden>
+        <div class="view-head"><h1>Comparison rules</h1><p>What the adapter tells the comparison to accept. An approved rule that was never used is a candidate to delete.</p></div>
+        <div class="card"><div class="scroll"><table>
+          <thead><tr><th>Rule</th><th>Kind</th><th>Status</th><th>Pattern</th><th>Reason</th><th class="num">Runs hit</th></tr></thead>
+          <tbody id="rules"></tbody>
+        </table></div></div>
+      </section>
+
+      <section id="view-coverage" hidden>
+        <div class="view-head"><h1>Coverage</h1><p id="coverageSummary"></p></div>
+        <div class="tiles" id="coverageTiles"></div>
+        <div class="card" style="margin-top: 16px" id="coverCard">
+          <div class="cover">
+            <div class="files">
+              <div class="controls">
+                <input id="fileSearch" type="search" placeholder="Filter by file or package">
+                <label class="check-box"><input id="fileGaps" type="checkbox"> Only files with a gap</label>
+              </div>
+              <div class="file-list" id="files"></div>
+            </div>
+            <div>
+              <div class="source-head" id="sourceHead"></div>
+              <div class="source mono" id="source" tabindex="0"></div>
+            </div>
+          </div>
+        </div>
+        <div class="card" style="margin-top: 16px">
+          <div class="card-head"><h2>Gaps, line by line</h2></div>
+          <div class="card-sub" id="gapSub"></div>
+          <div class="card-body" style="padding-bottom: 0"><div class="controls" style="margin-bottom: 4px">
+            <select id="gapKind" aria-label="Kind of gap"></select>
+            <input id="gapSearch" type="search" placeholder="Filter by class or file">
+          </div></div>
+          <div class="scroll"><table>
+            <thead><tr><th>Class</th><th>Source line</th><th>Gap</th></tr></thead>
+            <tbody id="gaps"></tbody>
+          </table></div>
+          <div class="pager"><span id="gapInfo" class="muted info"></span><button class="btn" id="gapPrev">Previous</button><button class="btn" id="gapNext">Next</button></div>
+        </div>
+      </section>
+
+      <section id="view-resources" hidden>
+        <div class="view-head"><h1>Resources</h1><p>Heap, process memory and disk over the session, so that a later change can be compared on cost as well as speed.</p></div>
+        <div class="grid charts" id="charts" style="margin-top: 0"></div>
+        <div class="grid wide-narrow">
+          <div class="card">
+            <div class="card-head"><h2>Peaks</h2></div>
+            <div class="scroll" style="margin-top: 8px"><table>
+              <thead><tr><th>Measure</th><th class="num">Peak</th><th class="num">Last value</th><th class="num">Points</th></tr></thead>
+              <tbody id="peaks"></tbody>
+            </table></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Settings of this session</h2></div>
+            <div class="card-body"><dl class="facts" id="settings"></dl></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-hours" hidden>
+        <div class="view-head"><h1>Hours</h1><p>One hour is the unit of work: it is pulled, replayed, resumed and cleaned on its own.</p></div>
+        <div class="card">
+          <div class="scroll"><table>
+            <thead><tr><th>Hour</th><th>State</th><th class="num">Runs</th><th class="num">Not a Match</th><th class="num">Sync</th><th class="num">Replay</th><th class="num">Raw</th><th class="num">Pack</th><th class="num">Peak heap</th></tr></thead>
+            <tbody id="hours"></tbody>
+          </table></div>
+          <div class="pager"><span id="hourInfo" class="muted info"></span><button class="btn" id="hourPrev">Previous</button><button class="btn" id="hourNext">Next</button></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<script id="report-data" type="application/json">/*REPORT_JSON*/</script>
+<script>
+  const report = JSON.parse(document.getElementById('report-data').textContent);
+  const byId = id => document.getElementById(id);
+
+  // ---------- Words and numbers ----------
+  const verdicts = [['match', 'Match'], ['expected', 'Expected difference'], ['mismatch', 'Mismatch'], ['couldnt', "Couldn't replay"]];
+  const verdictTitle = Object.fromEntries(verdicts);
+  const notMatch = verdicts.slice(1);
+  const lineKinds = [['covered', 'covered', '✓'], ['partlyRun', 'partly run', '~'], ['neverRun', 'never run', '✗']];
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const pageSize = 25;
+
+  const number = value => Math.round(Number(value || 0)).toLocaleString('en-US');
+  const compact = value => value >= 1e6 ? `${(value / 1e6).toFixed(2)}M` : value >= 1e5 ? `${(value / 1e3).toFixed(0)}K` : number(value);
+  const percent = share => (share * 100).toFixed(share > 0 && share < 0.001 ? 3 : 2) + '%';
+  const plural = (count, word) => `${number(count)} ${word}${count === 1 ? '' : 's'}`;
+  const duration = ms => !ms ? '' : ms >= 3600000 ? `${(ms / 3600000).toFixed(1)} h` : ms >= 90000 ? `${(ms / 60000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`;
+  const megabytes = bytes => bytes ? `${(bytes / 1048576).toFixed(1)} MB` : '';
+  // An hour key is yyyyMMddHH in the production zone. It is shown as it is, never converted.
+  const dayOf = key => `${Number(key.slice(6, 8))} ${months[Number(key.slice(4, 6)) - 1]}`;
+  const hourOf = key => `${key.slice(8, 10)}:00`;
+  const hourLabel = key => `${dayOf(key)} ${key.slice(0, 4)}, ${hourOf(key)}`;
+  const share = (count, total) => total ? count / total : 0;
+
+  // ---------- Building blocks ----------
+  const el = (tag, options = {}, children = []) => {
+    const node = document.createElement(tag);
+    if (options.text !== undefined) node.textContent = options.text;
+    if (options.cls) node.className = options.cls;
+    if (options.style) node.style.cssText = options.style;
+    if (options.span) node.colSpan = options.span;
+    if (options.title) node.title = options.title;
+    if (options.href) node.href = options.href;
+    children.forEach(child => node.appendChild(child));
+    return node;
+  };
+  const option = (value, label) => { const node = el('option', { text: label }); node.value = value; return node; };
+  // Icons are drawn here, so the page needs no image and no icon font.
+  const iconPaths = {
+    replay: 'M3 8a5 5 0 1 0 1.6-3.7 M3 3v2.6h2.6',
+    overview: 'M2.5 2.5h4.5v4.5H2.5z M9 2.5h4.5v4.5H9z M2.5 9h4.5v4.5H2.5z M9 9h4.5v4.5H9z',
+    groups: 'M2.5 4h11 M2.5 8h11 M2.5 12h6.5',
+    rules: 'M2 5h6.5 M12 5h2 M10.25 3.25v3.5 M2 11h2 M7.5 11H14 M5.75 9.25v3.5',
+    coverage: 'M5.5 4.5 2 8l3.5 3.5 M10.5 4.5 14 8l-3.5 3.5',
+    resources: 'M1.5 8.5H4l2-5 3 9 2-4h3.5',
+    hours: 'M8 2.2a5.8 5.8 0 1 0 0 11.6 5.8 5.8 0 0 0 0-11.6z M8 5v3.2l2.1 1.3',
+    runs: 'M8 2.2 14 5 8 7.8 2 5z M2 8l6 2.8L14 8 M2 11l6 2.8 6-2.8',
+    match: 'M3 8.5l3.2 3.2L13 4.5',
+    expected: 'M3 6h10 M3 10h10',
+    mismatch: 'M4 4l8 8 M12 4l-8 8',
+    couldnt: 'M8 2.3 14.3 13.2H1.7z M8 6.4v3.3 M8 11.5v.1',
+    info: 'M8 2.2a5.8 5.8 0 1 0 0 11.6 5.8 5.8 0 0 0 0-11.6z M8 7.3v3.7 M8 5v.1',
+    lines: 'M2.5 3.5h11 M2.5 6.5h7 M2.5 9.5h11 M2.5 12.5h5',
+    file: 'M4 2h5l3 3v9H4z M9 2v3h3',
+    up: 'M4 10l4-4 4 4',
+    down: 'M4 6l4 4 4-4'
+  };
+  const icon = (name, size = 16) => {
+    const holder = el('span', { cls: 'icon' });
+    holder.innerHTML = `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${iconPaths[name]}"/></svg>`;
+    return holder;
+  };
+  document.querySelectorAll('[data-icon]').forEach(holder => holder.replaceWith(Object.assign(icon(holder.dataset.icon), { className: `icon ${holder.className}` })));
+  const swatch = kind => el('span', { cls: `swatch k-${kind}` });
+  const verdictTag = verdict => el('span', { cls: 'tag' }, [swatch(verdict), el('span', { text: verdictTitle[verdict] })]);
+  const tile = (iconName, kind, label, value, sub) => el('div', { cls: `tile${kind ? ` k-${kind}` : ''}` }, [
+    icon(iconName, 18), el('div', { cls: 'label', text: label }), el('div', { cls: 'value', text: value }), el('div', { cls: 'sub', text: sub })
+  ]);
+  const fact = (list, name, value) => { list.appendChild(el('dt', { text: name })); list.appendChild(el('dd', { text: value })); };
+  // One whole, split into parts. A part at zero draws nothing, a small part stays visible.
+  const splitBar = (host, parts, total) => {
+    host.replaceChildren();
+    parts.filter(part => part.count > 0).forEach(part => {
+      const piece = el('span', { cls: `k-${part.kind}`, style: `flex: ${part.count} 0 3px`, title: `${part.label}: ${number(part.count)} (${percent(share(part.count, total))})` });
+      host.appendChild(piece);
+    });
+    host.setAttribute('aria-label', parts.map(part => `${part.label} ${number(part.count)}`).join(', '));
+  };
+  // One pager for every long table: it shows a page of `rows()` and keeps the buttons and the count in step.
+  const paged = (ids, rows, renderRow, columns, emptyText, unit) => {
+    let page = 0;
+    const render = () => {
+      const all = rows();
+      const pages = Math.max(1, Math.ceil(all.length / pageSize));
+      page = Math.min(page, pages - 1);
+      const body = byId(ids.body);
+      body.replaceChildren();
+      all.slice(page * pageSize, (page + 1) * pageSize).forEach(row => body.appendChild(renderRow(row)));
+      if (!all.length) body.appendChild(el('tr', {}, [el('td', { span: columns, cls: 'empty', text: emptyText })]));
+      byId(ids.info).textContent = `${plural(all.length, unit)} · page ${page + 1} of ${pages}`;
+      byId(ids.prev).disabled = page === 0;
+      byId(ids.next).disabled = page >= pages - 1;
+    };
+    byId(ids.prev).onclick = () => { page -= 1; render(); };
+    byId(ids.next).onclick = () => { page += 1; render(); };
+    return { render, reset: () => { page = 0; render(); } };
+  };
+  // The page must not contain a single web address, so the SVG namespace is read from the browser itself.
+  const svgProbe = document.createElement('div');
+  svgProbe.innerHTML = '<svg></svg>';
+  const svgNamespace = svgProbe.firstChild.namespaceURI;
+  const svgEl = (tag, attributes = {}) => {
+    const node = document.createElementNS(svgNamespace, tag);
+    Object.entries(attributes).forEach(([name, value]) => node.setAttribute(name, value));
+    return node;
+  };
+  const niceStep = raw => {
+    const power = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1e-9))));
+    return [1, 2, 2.5, 5, 10].map(factor => factor * power).find(step => step >= raw);
+  };
+  const axisLabel = (value, top) => top >= 10000 ? `${(value / 1000).toLocaleString('en-US')}K` : value.toLocaleString('en-US');
+  // A tooltip stays inside its chart: it flips to the left of the pointer in the right half.
+  const placeTip = (tip, host, svg, width, x, y) => {
+    const box = svg.getBoundingClientRect(), frame = host.getBoundingClientRect(), scale = box.width / width;
+    const before = x > width * 0.55;
+    tip.hidden = false;
+    tip.style.left = `${box.left - frame.left + x * scale + (before ? -12 : 12)}px`;
+    tip.style.top = `${box.top - frame.top + y * scale}px`;
+    tip.style.transform = before ? 'translateX(-100%)' : 'none';
+  };
+
+  // A chart is drawn at the real width of its card, so its text keeps one size on a small and on a very large screen.
+  // It is drawn again when that width changes. A view that is not shown has no width: its charts wait until it is opened.
+  const fittedCharts = [];
+  const fitted = (host, draw) => {
+    let drawn = 0;
+    const redraw = width => { drawn = width; host.replaceChildren(); draw(width); };
+    new ResizeObserver(() => {
+      const width = Math.floor(host.clientWidth);
+      if (width > 0 && width !== drawn) redraw(width);
+    }).observe(host);
+    fittedCharts.push(() => { if (!drawn) redraw(720); });
+  };
+  // On paper every view is printed, also the ones that were never opened.
+  window.addEventListener('beforeprint', () => fittedCharts.forEach(drawIfMissing => drawIfMissing()));
+
+  // ---------- Frame: navigation, session, theme ----------
+  const totals = report.totals;
+  const countOf = verdict => totals.verdicts[verdict] || 0;
+  const groupsOf = verdict => report.groups.filter(group => group.verdict === verdict);
+  const coverage = report.coverage;
+  document.title = `Replay report · ${report.agent}`;
+  byId('agentBadge').textContent = report.agent.slice(0, 1);
+  byId('agentName').textContent = report.agent;
+  const sourceKind = report.settings['source.kind'] || '';
+  byId('sourceChip').append(el('span', { cls: 'dot' }), sourceKind === 'synthetic' ? 'synthetic data' : sourceKind === 'jdbc' ? 'warehouse data' : sourceKind);
+  byId('sourceChip').hidden = !sourceKind;
+  byId('sessionId').textContent = report.session;
+  byId('sessionWindow').textContent = `${plural(report.window.hours, 'hour')} from ${hourLabel(report.window.from)}`;
+  byId('sessionCreated').textContent = `Written ${report.createdAt.slice(0, 16).replace('T', ' ')} UTC`;
+  byId('navGroups').textContent = number(report.groups.length);
+  byId('navRules').textContent = number(report.rules.length);
+  byId('navCoverage').textContent = coverage.measured ? plural(coverage.gapCount, 'gap') : '';
+  byId('navHours').textContent = number(report.hours.length);
+  notMatch.forEach(([key, label]) => {
+    const link = el('a', { href: `#groups:${key}` }, [swatch(key), el('span', { text: label }), el('span', { cls: 'count', text: number(countOf(key)) })]);
+    byId('verdictNav').appendChild(link);
+  });
+
+  // A switch in the top bar. The choice is put on the root element, where the styles read it, and it is remembered
+  // where the browser allows it. The first option is the default.
+  const readerChoice = (id, attribute, options) => {
+    const host = byId(id);
+    const key = `replay-report-${attribute}`;
+    const set = value => {
+      if (value) document.documentElement.dataset[attribute] = value; else delete document.documentElement.dataset[attribute];
+      try { localStorage.setItem(key, value); } catch (error) { /* a page opened from disk may not store anything */ }
+      host.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.value === value)));
+    };
+    options.forEach(([value, label, hint]) => {
+      const button = el('button', { text: label, title: hint });
+      button.type = 'button';
+      button.value = value;
+      button.onclick = () => set(value);
+      host.appendChild(button);
+    });
+    const stored = (() => { try { return localStorage.getItem(key) || ''; } catch (error) { return ''; } })();
+    set(options.some(([value]) => value === stored) ? stored : '');
+  };
+  // Compact keeps the content at a fixed width in the middle. Full width uses the whole window.
+  readerChoice('width', 'width', [['', 'Compact', 'The content keeps a fixed width in the middle'], ['full', 'Full width', 'The content fills the window']]);
+  // The reader's theme wins over the system setting, in both directions.
+  readerChoice('theme', 'theme', [['', 'Auto', 'Follow the system'], ['light', 'Light', 'Light theme'], ['dark', 'Dark', 'Dark theme']]);
+
+  // ---------- Overview ----------
+  byId('subtitle').textContent = `${hourLabel(report.window.from)} to ${hourLabel(report.window.to)} · ${plural(report.window.hours, 'hour')}` +
+    (report.timings.wallMs ? ` · replayed in ${duration(report.timings.wallMs)}` : '');
+  const tiles = byId('tiles');
+  tiles.appendChild(tile('runs', '', 'Recorded runs', compact(totals.runs), `in ${plural(report.window.hours, 'hour')}`));
+  verdicts.forEach(([key, label]) => {
+    const groups = groupsOf(key).length;
+    tiles.appendChild(tile(key, key, label, percent(share(countOf(key), totals.runs)),
+      `${plural(countOf(key), 'run')}${key !== 'match' && groups ? ` in ${plural(groups, 'group')}` : ''}`));
+  });
+  splitBar(byId('verdictSplit'), verdicts.map(([key, label]) => ({ kind: key, label, count: countOf(key) })), totals.runs);
+  verdicts.forEach(([key, label]) => byId('verdictLegend').appendChild(el('span', {}, [swatch(key), el('span', { text: `${label} ${number(countOf(key))}` })])));
+
+  // Runs that are not a Match over the window: one stacked bar per hour, or per day in a long window.
+  const drawTrend = () => {
+    const host = byId('trend');
+    const series = [['mismatch', 'Mismatch'], ['couldnt', "Couldn't replay"], ['expected', 'Expected difference']];
+    const byDay = report.hours.length > 72;
+    const buckets = [];
+    report.hours.forEach(hour => {
+      const key = byDay ? hour.hour.slice(0, 8) : hour.hour;
+      let bucket = buckets[buckets.length - 1];
+      if (!bucket || bucket.key !== key) { bucket = { key, runs: 0, failed: 0, mismatch: 0, couldnt: 0, expected: 0 }; buckets.push(bucket); }
+      bucket.runs += hour.runs;
+      bucket.failed += hour.done ? 0 : 1;
+      series.forEach(([name]) => { bucket[name] += hour.verdicts[name] || 0; });
+    });
+    const totalOf = bucket => series.reduce((sum, [name]) => sum + bucket[name], 0);
+    byId('trendTitle').textContent = `Runs that are not a Match, per ${byDay ? 'day' : 'hour'}`;
+    byId('trendSub').textContent = `${number(totals.runs - countOf('match'))} of ${number(totals.runs)} recorded runs`;
+    series.forEach(([name, label]) => byId('trendLegend').appendChild(el('span', {}, [swatch(name), el('span', { text: label })])));
+    const highest = Math.max(0, ...buckets.map(totalOf));
+    if (!highest) { host.appendChild(el('div', { cls: 'empty', text: buckets.length ? 'Every recorded run is a Match.' : 'No hour was replayed.' })); return; }
+
+    const step = Math.max(1, niceStep(highest / 4));
+    const ceiling = Math.ceil(highest / step) * step;
+    const describe = bucket => byDay ? `${dayOf(bucket.key)} ${bucket.key.slice(0, 4)}` : hourLabel(bucket.key);
+    let current = buckets.reduce((best, bucket, index) => totalOf(bucket) > totalOf(buckets[best]) ? index : best, 0);
+    fitted(host, width => {
+      const height = width < 520 ? 248 : 316, left = 46, right = 8, top = 12, bottom = 42;
+      const plotWidth = width - left - right, plotHeight = height - top - bottom, base = height - bottom;
+      const band = plotWidth / buckets.length;
+      const barWidth = Math.max(1, Math.min(24, band - 2));
+      const centre = index => left + band * (index + 0.5);
+      const svg = svgEl('svg', { viewBox: `0 0 ${width} ${height}`, width, height, role: 'img', tabindex: '0',
+        'aria-label': `Runs that are not a Match per ${byDay ? 'day' : 'hour'}. The highest ${byDay ? 'day' : 'hour'} has ${number(highest)}. Use the arrow keys to read values.` });
+      for (let value = 0; value <= ceiling + step / 2; value += step) {
+        const y = base - value / ceiling * plotHeight;
+        svg.appendChild(svgEl('line', { x1: left, x2: width - right, y1: y, y2: y, class: value === 0 ? 'axis' : 'gridline' }));
+        const label = svgEl('text', { x: left - 8, y: y + 4, 'text-anchor': 'end', class: 'tick' });
+        label.textContent = axisLabel(value, ceiling);
+        svg.appendChild(label);
+      }
+      const highlight = svgEl('rect', { y: top, width: band, height: plotHeight, class: 'band', visibility: 'hidden' });
+      svg.appendChild(highlight);
+      // As many labels on the time axis as fit side by side.
+      const every = Math.ceil(buckets.length / Math.max(2, Math.floor(plotWidth / 64)));
+      buckets.forEach((bucket, index) => {
+        // A 2px gap in the surface colour separates the parts of a bar. Only the free end is rounded.
+        const parts = series.filter(([name]) => bucket[name] > 0);
+        let foot = base;
+        parts.forEach(([name], position) => {
+          const full = bucket[name] / ceiling * plotHeight;
+          const gap = position > 0 ? 2 : 0;
+          const tall = Math.max(1, full - gap), y = foot - full, x = centre(index) - barWidth / 2;
+          const radius = position === parts.length - 1 ? Math.min(4, barWidth / 2, tall) : 0;
+          svg.appendChild(svgEl('path', { class: `bar k-${name}`,
+            d: `M${x} ${y + tall}V${y + radius}Q${x} ${y} ${x + radius} ${y}H${x + barWidth - radius}Q${x + barWidth} ${y} ${x + barWidth} ${y + radius}V${y + tall}Z` }));
+          foot -= full;
+        });
+        if (index % every === 0) {
+          const label = svgEl('text', { x: centre(index), y: base + 16, 'text-anchor': 'middle', class: 'tick' });
+          label.textContent = byDay ? dayOf(bucket.key) : hourOf(bucket.key);
+          svg.appendChild(label);
+          if (!byDay && (index === 0 || bucket.key.slice(8, 10) === '00')) {
+            const day = svgEl('text', { x: centre(index), y: base + 31, 'text-anchor': 'middle', class: 'tick' });
+            day.textContent = dayOf(bucket.key);
+            svg.appendChild(day);
+          }
+        }
+      });
+      const tip = el('div', { cls: 'tip' });
+      tip.hidden = true;
+      const show = index => {
+        current = Math.max(0, Math.min(buckets.length - 1, index));
+        const bucket = buckets[current];
+        highlight.setAttribute('x', left + band * current);
+        highlight.setAttribute('visibility', 'visible');
+        tip.replaceChildren(el('strong', { text: describe(bucket) }), ...series.map(([name, label]) =>
+          el('div', { cls: 'row' }, [swatch(name), el('span', { text: label }), el('span', { cls: 'value', text: number(bucket[name]) })])),
+          el('div', { cls: 'foot', text: `${percent(share(totalOf(bucket), bucket.runs))} of ${plural(bucket.runs, 'run')}` +
+            (bucket.failed ? ` · ${plural(bucket.failed, 'hour')} failed` : '') }));
+        placeTip(tip, host, svg, width, centre(current) + (centre(current) > width * 0.55 ? -band / 2 : band / 2), top + 6);
+      };
+      const hide = () => { highlight.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+      svg.addEventListener('pointermove', event => {
+        const box = svg.getBoundingClientRect();
+        show(Math.floor(((event.clientX - box.left) / box.width * width - left) / band));
+      });
+      svg.addEventListener('pointerleave', hide);
+      svg.addEventListener('focus', () => show(current));
+      svg.addEventListener('blur', hide);
+      svg.addEventListener('keydown', event => {
+        if (event.key === 'ArrowLeft') { show(current - 1); event.preventDefault(); }
+        if (event.key === 'ArrowRight') { show(current + 1); event.preventDefault(); }
+      });
+      host.append(svg, tip);
+    });
+  };
+  drawTrend();
+
+  // Sign-off: the facts a reviewer needs, each with a mark that has its own shape.
+  const check = (kind, factText, detail) => el('div', { cls: 'check' }, [
+    el('div', { cls: `state k-${kind}` }, [icon({ ok: 'match', warn: 'couldnt', bad: 'mismatch', info: 'info' }[kind], 13)]),
+    el('div', {}, [el('div', { cls: 'fact', text: factText }), el('div', { cls: 'detail', text: detail })])
+  ]);
+  const failedHours = report.hours.filter(hour => !hour.done);
+  const unusedRules = report.rules.filter(rule => rule.status === 'approved' && !rule.hits);
+  const proposedRules = report.rules.filter(rule => rule.status !== 'approved');
+  const coveredShare = share(coverage.coveredLines, coverage.lines);
+  const checks = byId('checks');
+  checks.appendChild(failedHours.length
+    ? check('bad', `${number(failedHours.length)} of ${plural(report.hours.length, 'hour')} failed`, `First: ${hourLabel(failedHours[0].hour)}, ${failedHours[0].failure || 'no reason recorded'}`)
+    : check('ok', `${report.hours.length === 1 ? 'The hour' : `All ${number(report.hours.length)} hours`} finished`, `${number(totals.runs)} recorded runs were replayed`));
+  checks.appendChild(countOf('mismatch')
+    ? check('bad', `${plural(countOf('mismatch'), 'run')} ${countOf('mismatch') === 1 ? 'is a' : 'are a'} Mismatch`, `In ${plural(groupsOf('mismatch').length, 'group')}. Fix the new path, or cover the difference with an approved rule.`)
+    : check('ok', 'No run is a Mismatch', 'Every difference is covered by an approved rule'));
+  checks.appendChild(countOf('couldnt')
+    ? check('warn', `${plural(countOf('couldnt'), 'run')} could not be replayed`, `In ${plural(groupsOf('couldnt').length, 'group')}. Replay errors are ${percent(totals.errorShare)} of all runs.`)
+    : check('ok', 'Every run could be replayed', `Replay errors are ${percent(totals.errorShare)} of all runs`));
+  checks.appendChild(check({ 'covered': 'ok', 'not covered': 'bad' }[coverage.verdict] || 'warn', `Coverage: ${coverage.verdict}`,
+    coverage.why.length ? coverage.why.join('; ') : coverage.measured ? `${number(coverage.coveredLines)} of ${number(coverage.lines)} lines were fully run` : 'Coverage was not measured'));
+  if (unusedRules.length) checks.appendChild(check('info', `${plural(unusedRules.length, 'approved rule')} never used`, `Candidates to delete: ${unusedRules.map(rule => rule.id).join(', ')}`));
+  if (proposedRules.length) checks.appendChild(check('info', `${plural(proposedRules.length, 'rule')} only proposed`,
+    proposedRules.map(rule => `${rule.id} would cover ${plural(rule.proposedHits, 'run')}`).join('; ')));
+
+  // ---------- Runs that are not a Match ----------
+  let verdictFilter = '';
+  const kindFilter = byId('kindFilter');
+  const search = byId('search');
+  kindFilter.appendChild(option('', 'All kinds of reason'));
+  [...new Set(report.groups.map(group => group.reasonKind))].sort().forEach(kind => kindFilter.appendChild(option(kind, kind)));
+  const haystack = group => [group.reason, group.reasonKind, group.firstHour, group.lastHour,
+    ...group.differences.map(d => `${d.path} ${d.ruleId || ''}`)].join(' ').toLowerCase();
+  const filteredGroups = () => report.groups.filter(group =>
+    (!verdictFilter || group.verdict === verdictFilter) &&
+    (!kindFilter.value || group.reasonKind === kindFilter.value) &&
+    (!search.value || haystack(group).includes(search.value.toLowerCase())));
+  const groupDetail = group => {
+    const parts = [];
+    if (group.reproduce) {
+      const copy = el('button', { cls: 'btn solid', text: 'Copy' });
+      copy.onclick = () => navigator.clipboard && navigator.clipboard.writeText(group.reproduce).then(() => { copy.textContent = 'Copied'; });
+      parts.push(el('div', { cls: 'block-label', text: 'Reproduce locally' }));
+      parts.push(el('div', { cls: 'cmd' }, [el('code', { cls: 'mono', text: group.reproduce }), copy]));
+    }
+    if (group.differences.length) {
+      parts.push(el('div', { cls: 'block-label', text: 'Differences of the first run in this group' }));
+      parts.push(el('div', { cls: 'inner' }, [el('table', {}, [el('tbody', {}, group.differences.map(d => el('tr', {}, [
+        el('td', { cls: 'mono', text: `${d.scope} ${d.path}` }), el('td', { text: d.kind }),
+        el('td', { cls: 'mono', text: d.recorded === null ? '' : `recorded ${d.recorded}` }),
+        el('td', { cls: 'mono', text: d.replayed === null ? '' : `replayed ${d.replayed}` }),
+        el('td', { cls: 'muted', text: d.ruleId ? `rule ${d.ruleId}` : '' })
+      ])))])]));
+    }
+    if (group.examples.length) {
+      parts.push(el('div', { cls: 'block-label', text: `Run ids (${number(group.examples.length)} of ${number(group.runs)})` }));
+      parts.push(el('div', { cls: 'mono ids', text: group.examples.map(ref => ref.runId).join(', ') }));
+    }
+    return el('tr', { cls: 'detail' }, [el('td', { span: 6 }, parts)]);
+  };
+  const groupRow = group => {
+    const row = el('tr', { cls: 'click' }, [
+      el('td', {}, [verdictTag(group.verdict)]),
+      el('td', {}, [el('div', { cls: 'reason', text: group.reason }), el('div', { cls: 'muted', text: group.reasonKind })]),
+      el('td', { cls: 'num', text: number(group.runs) }), el('td', { cls: 'num', text: percent(group.share) }),
+      el('td', { cls: 'mono', text: group.firstHour }), el('td', { cls: 'mono', text: group.lastHour })
+    ]);
+    let open = null;
+    row.onclick = () => {
+      if (open) { open.remove(); open = null; } else { open = groupDetail(group); row.after(open); }
+      row.classList.toggle('open', Boolean(open));
+    };
+    return row;
+  };
+  const groupPages = paged({ body: 'groups', info: 'pageInfo', prev: 'prev', next: 'next' },
+    filteredGroups, groupRow, 6, 'No group matches the filters.', 'group');
+  const verdictSeg = byId('verdictSeg');
+  const setVerdictFilter = verdict => {
+    verdictFilter = verdict;
+    verdictSeg.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.value === verdict)));
+    groupPages.reset();
+  };
+  [['', 'All'], ...notMatch].forEach(([value, label]) => {
+    const button = el('button', {}, [...(value ? [swatch(value)] : []), el('span', { text: label }),
+      el('span', { cls: 'count', text: number(value ? groupsOf(value).length : report.groups.length) })]);
+    button.type = 'button';
+    button.value = value;
+    button.onclick = () => setVerdictFilter(value);
+    verdictSeg.appendChild(button);
+  });
+  [kindFilter, search].forEach(control => control.addEventListener('input', groupPages.reset));
+  setVerdictFilter('');
+
+  const topGroups = byId('topGroups');
+  report.groups.slice(0, 6).forEach(group => {
+    const row = el('tr', { cls: 'click' }, [
+      el('td', {}, [el('div', { cls: 'reason', text: group.reason }), el('div', { cls: 'muted', text: group.reasonKind })]),
+      el('td', {}, [verdictTag(group.verdict)]),
+      el('td', { cls: 'num', text: number(group.runs) }), el('td', { cls: 'num', text: percent(group.share) })
+    ]);
+    row.onclick = () => { search.value = group.reason; kindFilter.value = ''; location.hash = `groups:${group.verdict}`; };
+    topGroups.appendChild(row);
+  });
+  if (!report.groups.length) topGroups.appendChild(el('tr', {}, [el('td', { span: 4, cls: 'empty', text: 'Every recorded run is a Match.' })]));
+  byId('allGroups').textContent = report.groups.length > 6 ? `All ${number(report.groups.length)} groups` : 'Open the groups';
+
+  // ---------- Rules ----------
+  const rules = byId('rules');
+  report.rules.forEach(rule => rules.appendChild(el('tr', {}, [
+    el('td', { cls: 'mono', text: rule.id }), el('td', { text: rule.kind }), el('td', {}, [el('span', { cls: 'pill', text: rule.status })]),
+    el('td', { cls: 'mono', text: rule.pattern }), el('td', { text: rule.reason }),
+    el('td', { cls: 'num', text: rule.status === 'approved' ? (rule.hits ? number(rule.hits) : 'never used') : `would cover ${number(rule.proposedHits)}` })
+  ])));
+  if (!report.rules.length) rules.appendChild(el('tr', {}, [el('td', { span: 6, cls: 'empty', text: 'The adapter declares no rules.' })]));
+
+  // ---------- Coverage ----------
+  const gapLines = file => file.partlyRun.length + file.neverRun.length;
+  const lineParts = file => lineKinds.map(([key, label]) => ({ kind: key, label, count: file[key].length }));
+  const allLines = { covered: coverage.files.flatMap(file => file.covered), partlyRun: coverage.files.flatMap(file => file.partlyRun), neverRun: coverage.files.flatMap(file => file.neverRun) };
+  byId('coverageSummary').textContent = coverage.measured
+    ? 'Which lines of the new path the replayed runs reached. Open a file to see its source, line by line.'
+    : 'Coverage was not measured in this session.';
+  const coverageTiles = byId('coverageTiles');
+  coverageTiles.appendChild(tile({ 'covered': 'match', 'not covered': 'mismatch' }[coverage.verdict] || 'couldnt',
+    { 'covered': 'ok', 'not covered': 'bad' }[coverage.verdict] || 'warn', 'Verdict', coverage.verdict, coverage.why.join('; ') || 'every line in scope was fully run'));
+  coverageTiles.appendChild(tile('lines', '', 'Lines fully run', coverage.measured ? percent(coveredShare) : 'n/a',
+    `${number(coverage.coveredLines)} of ${plural(coverage.lines, 'line')} with code`));
+  coverageTiles.appendChild(tile('file', '', 'Source files', number(coverage.files.length), `${number(coverage.classes)} ${coverage.classes === 1 ? 'class' : 'classes'} in scope`));
+  coverageTiles.appendChild(tile('couldnt', 'partlyRun', 'Lines partly run', number(allLines.partlyRun.length), 'some of the code on the line never ran'));
+  coverageTiles.appendChild(tile('mismatch', 'neverRun', 'Lines never run', number(allLines.neverRun.length), 'no replayed run reached them'));
+
+  const coverageCard = byId('coverageCard');
+  if (coverage.measured) {
+    const bar = el('div', { cls: 'split', style: 'margin: 12px 0 10px' });
+    bar.setAttribute('role', 'img');
+    splitBar(bar, lineKinds.map(([key, label]) => ({ kind: key, label, count: allLines[key].length })), coverage.lines);
+    coverageCard.append(el('div', { cls: 'big', text: percent(coveredShare) }),
+      el('div', { cls: 'muted', text: `${number(coverage.coveredLines)} of ${plural(coverage.lines, 'line')} with code fully run · verdict: ${coverage.verdict}` }), bar,
+      el('div', { cls: 'legend' }, lineKinds.map(([key, label]) => el('span', {}, [swatch(key), el('span', { text: `${label} ${number(allLines[key].length)}` })]))));
+  } else coverageCard.appendChild(el('div', { cls: 'muted', text: 'Coverage was not measured in this session.' }));
+
+  const fileSearch = byId('fileSearch');
+  const fileGaps = byId('fileGaps');
+  // Files with gaps come first: they are what an engineer opens.
+  const sortedFiles = [...coverage.files].sort((a, b) => gapLines(b) - gapLines(a) || a.path.localeCompare(b.path));
+  let currentFile = null;
+  let currentLine = null;
+  const scrollToLine = line => {
+    const pane = byId('source');
+    pane.querySelectorAll('tr.target').forEach(row => row.classList.remove('target'));
+    const row = pane.querySelector(`tr[data-line="${line}"]`);
+    if (!row) return;
+    row.classList.add('target');
+    pane.scrollTop = Math.max(0, row.offsetTop - pane.clientHeight / 2);
+  };
+  const showSource = (file, line) => {
+    currentFile = file;
+    currentLine = line || null;
+    const head = byId('sourceHead');
+    const pane = byId('source');
+    const gaps = [...file.partlyRun, ...file.neverRun].sort((a, b) => a - b);
+    const jump = direction => {
+      const from = currentLine === null ? (direction > 0 ? 0 : Infinity) : currentLine;
+      const next = direction > 0 ? gaps.find(number => number > from) || gaps[0] : [...gaps].reverse().find(number => number < from) || gaps[gaps.length - 1];
+      currentLine = next;
+      scrollToLine(next);
+    };
+    const previous = el('button', { cls: 'btn', title: 'Previous gap in this file' }, [icon('up', 14), el('span', { text: 'Previous gap' })]);
+    const next = el('button', { cls: 'btn', title: 'Next gap in this file' }, [icon('down', 14), el('span', { text: 'Next gap' })]);
+    previous.onclick = () => jump(-1);
+    next.onclick = () => jump(1);
+    previous.disabled = next.disabled = !gaps.length || !file.source.length;
+    head.replaceChildren(el('span', { cls: 'path mono', text: file.path }),
+      el('span', { cls: 'legend' }, [...lineKinds.map(([key, label, sign]) => el('span', { cls: `k-${key}` }, [el('span', { cls: 'mark', text: sign }), el('span', { text: `${number(file[key].length)} ${label}` })])),
+        el('span', { cls: 'muted', text: 'no sign: no code of the scope on this line' })]),
+      previous, next);
+    pane.setAttribute('aria-label', `Source of ${file.path} with coverage marks`);
+    if (!file.source.length) {
+      const list = (label, lines) => lines.length ? ` Lines ${label}: ${lines.join(', ')}.` : '';
+      pane.replaceChildren(el('div', { cls: 'empty', text: 'The source of this file was not found under replay.coverage.sourceRoots.' + list('never run', file.neverRun) + list('partly run', file.partlyRun) }));
+      return;
+    }
+    // Colour never stands alone: every marked line also carries a sign, and the legend above names it.
+    const kindOfLine = {};
+    lineKinds.forEach(kind => file[kind[0]].forEach(number => { kindOfLine[number] = kind; }));
+    const rows = file.source.map((code, index) => {
+      const kind = kindOfLine[index + 1];
+      const row = el('tr', { cls: kind ? `k-${kind[0]}` : '' }, [
+        el('td', { cls: 'src-number', text: String(index + 1) }), el('td', { cls: 'src-mark', text: kind ? kind[2] : '' }), el('td', { cls: 'src-code', text: code })
+      ]);
+      row.dataset.line = index + 1;
+      if (kind) row.title = `Line ${index + 1}: ${kind[1]}`;
+      return row;
+    });
+    pane.replaceChildren(el('table', {}, [el('tbody', {}, rows)]));
+    pane.scrollTop = 0;
+    if (currentLine) scrollToLine(currentLine);
+  };
+  const renderFiles = () => {
+    const list = byId('files');
+    const shown = sortedFiles.filter(file =>
+      (!fileGaps.checked || gapLines(file) > 0) && (!fileSearch.value || file.path.toLowerCase().includes(fileSearch.value.toLowerCase())));
+    list.replaceChildren(...shown.map(file => {
+      const slash = file.path.lastIndexOf('/');
+      const bar = el('div', { cls: 'split' });
+      splitBar(bar, lineParts(file), file.lines);
+      const button = el('button', { cls: 'file' }, [
+        el('div', { cls: 'name mono' }, [el('span', { text: file.path.slice(slash + 1) }), el('span', { cls: 'share', text: `${file.lines ? Math.floor(file.coveredLines / file.lines * 100) : 0}%` })]),
+        el('div', { cls: 'package mono', text: file.path.slice(0, Math.max(slash, 0)) }), bar
+      ]);
+      button.type = 'button';
+      button.title = lineParts(file).map(part => `${part.count} ${part.label}`).join(' · ');
+      button.setAttribute('aria-current', String(file === currentFile));
+      button.onclick = () => { location.hash = `coverage:${file.path}`; };
+      return button;
+    }));
+    if (!shown.length) list.appendChild(el('div', { cls: 'empty', text: coverage.files.length ? 'No source file matches the filters.' : 'No coverage data.' }));
+  };
+  [fileSearch, fileGaps].forEach(control => control.addEventListener('input', renderFiles));
+  // Opens a file of the scope, at a line when one is given. Without a path it keeps the open file or takes the first.
+  const openFile = (path, line) => {
+    const file = coverage.files.find(candidate => candidate.path === path) || currentFile || sortedFiles[0];
+    if (!file) return;
+    if (file !== currentFile) showSource(file, line); else if (line) { currentLine = line; scrollToLine(line); }
+    renderFiles();
+  };
+  byId('coverCard').hidden = !coverage.files.length;
+  renderFiles();
+
+  byId('gapSub').textContent = coverage.measured
+    ? `${plural(coverage.gapCount, 'line')} with a gap, by class.` + (coverage.gapCount > coverage.gaps.length ? ` The first ${number(coverage.gaps.length)} are listed here, all of them are in gaps.json.` : ' The same list is in gaps.json.')
+    : '';
+  const gapKind = byId('gapKind');
+  const gapSearch = byId('gapSearch');
+  gapKind.appendChild(option('', 'All gaps'));
+  [...new Set(coverage.gaps.map(gap => gap.kind))].sort().forEach(kind => gapKind.appendChild(option(kind, kind)));
+  const filteredGaps = () => coverage.gaps.filter(gap =>
+    (!gapKind.value || gap.kind === gapKind.value) &&
+    (!gapSearch.value || `${gap.className} ${gap.sourceFile}`.toLowerCase().includes(gapSearch.value.toLowerCase())));
+  const gapPages = paged({ body: 'gaps', info: 'gapInfo', prev: 'gapPrev', next: 'gapNext' }, filteredGaps,
+    gap => {
+      const row = el('tr', { cls: 'click', title: 'Show this line in its source file' }, [
+        el('td', { cls: 'mono', text: gap.className }), el('td', { cls: 'mono', text: `${gap.sourceFile}:${gap.line}` }),
+        el('td', {}, [el('span', { cls: 'tag' }, [swatch(gap.kind === 'never run' ? 'neverRun' : 'partlyRun'), el('span', { text: gap.kind })])])
+      ]);
+      row.onclick = () => {
+        location.hash = `coverage:${[...gap.className.split('.').slice(0, -1), gap.sourceFile].join('/')}:${gap.line}`;
+        byId('coverCard').scrollIntoView({ block: 'start' });
+      };
+      return row;
+    }, 3, coverage.measured ? 'No gap: every line in scope was fully run.' : 'No coverage data.', 'gap');
+  [gapKind, gapSearch].forEach(control => control.addEventListener('input', gapPages.reset));
+  gapPages.render();
+
+  // ---------- Resources: one small chart per measure, all on the same time axis ----------
+  const clock = time => {
+    const total = Math.round(time), hours = Math.floor(total / 3600), minutes = Math.floor((total % 3600) / 60);
+    const pad = value => String(value).padStart(2, '0');
+    return hours ? `${hours}:${pad(minutes)}:${pad(total % 60)}` : `${minutes}:${pad(total % 60)}`;
+  };
+  const allSeries = report.resources.series;
+  const lastTime = Math.max(1, ...allSeries.flatMap(series => series.points.map(point => point.t)));
+  const resourceChart = series => {
+    const host = el('div', { cls: 'chart' });
+    const card = el('div', { cls: 'card' }, [
+      el('div', { cls: 'card-head' }, [el('h2', { text: series.title })]),
+      el('div', { cls: 'card-sub', text: series.points.length ? `${series.unit} over the time since the session started` : 'No samples in this session.' }),
+      el('div', { cls: 'card-body' }, [host])
+    ]);
+    if (!series.points.length) return card;
+    const peakIndex = series.points.findIndex(point => point.v === series.peak);
+    const peak = series.points[peakIndex];
+    const step = niceStep(series.peak / 4 || 0.25);
+    const ceiling = Math.max(step, Math.ceil(series.peak / step) * step);
+    let current = peakIndex;
+    fitted(host, width => {
+      const height = width > 700 ? 232 : 196, left = 50, right = 18, top = 18, bottom = 26;
+      const x = time => left + time / lastTime * (width - left - right);
+      const y = value => height - bottom - value / ceiling * (height - top - bottom);
+      const svg = svgEl('svg', { viewBox: `0 0 ${width} ${height}`, width, height, role: 'img', tabindex: '0',
+        'aria-label': `${series.title}: peak ${number(series.peak)} ${series.unit} within ${clock(lastTime)}. Use the arrow keys to read values.` });
+      for (let value = 0; value <= ceiling + step / 2; value += step) {
+        svg.appendChild(svgEl('line', { x1: left, x2: width - right, y1: y(value), y2: y(value), class: value === 0 ? 'axis' : 'gridline' }));
+        const label = svgEl('text', { x: left - 8, y: y(value) + 4, 'text-anchor': 'end', class: 'tick' });
+        label.textContent = axisLabel(value, ceiling);
+        svg.appendChild(label);
+      }
+      // As many labels on the time axis as fit side by side.
+      const labels = Math.max(2, Math.floor((width - left - right) / 90));
+      const timeStep = [10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 14400, 43200].find(candidate => lastTime / candidate <= labels) || 86400;
+      for (let time = 0; time <= lastTime; time += timeStep) {
+        const label = svgEl('text', { x: x(time), y: height - 8, 'text-anchor': time === 0 ? 'start' : 'middle', class: 'tick' });
+        label.textContent = clock(time);
+        svg.appendChild(label);
+      }
+      // The line breaks where samples are missing. "l0 0" makes a lone sample visible as a dot.
+      const path = series.points.map((point, index) => {
+        const gap = index === 0 || point.t - series.points[index - 1].t > series.gapSeconds;
+        return `${gap ? 'M' : 'L'}${x(point.t).toFixed(1)} ${y(point.v).toFixed(1)}${gap ? 'l0 0' : ''}`;
+      }).join('');
+      svg.appendChild(svgEl('path', { d: path, class: 'series' }));
+      svg.appendChild(svgEl('circle', { cx: x(peak.t), cy: y(peak.v), r: 4, class: 'marker' }));
+      const rightHalf = x(peak.t) > width * 0.6;
+      const peakLabel = svgEl('text', { x: x(peak.t) + (rightHalf ? -9 : 9), y: Math.max(11, y(peak.v) - 7), 'text-anchor': rightHalf ? 'end' : 'start', class: 'peak' });
+      peakLabel.textContent = `Peak ${number(peak.v)} ${series.unit}`;
+      svg.appendChild(peakLabel);
+      const cross = svgEl('line', { y1: top, y2: height - bottom, class: 'cross', visibility: 'hidden' });
+      const hover = svgEl('circle', { r: 4, class: 'marker', visibility: 'hidden' });
+      svg.append(cross, hover);
+      const tip = el('div', { cls: 'tip' });
+      tip.hidden = true;
+      const show = index => {
+        current = Math.max(0, Math.min(series.points.length - 1, index));
+        const point = series.points[current];
+        cross.setAttribute('x1', x(point.t)); cross.setAttribute('x2', x(point.t)); cross.setAttribute('visibility', 'visible');
+        hover.setAttribute('cx', x(point.t)); hover.setAttribute('cy', y(point.v)); hover.setAttribute('visibility', 'visible');
+        tip.replaceChildren(el('strong', { text: `${number(point.v)} ${series.unit}` }),
+          el('div', { cls: 'row' }, [el('span', { cls: 'key' }), el('span', { cls: 'muted', text: `at ${clock(point.t)}` })]));
+        placeTip(tip, host, svg, width, x(point.t), Math.max(top, y(point.v) - 10));
+      };
+      const hide = () => { cross.setAttribute('visibility', 'hidden'); hover.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+      svg.addEventListener('pointermove', event => {
+        const box = svg.getBoundingClientRect();
+        const time = ((event.clientX - box.left) / box.width * width - left) / (width - left - right) * lastTime;
+        let nearest = 0;
+        series.points.forEach((point, index) => { if (Math.abs(point.t - time) < Math.abs(series.points[nearest].t - time)) nearest = index; });
+        show(nearest);
+      });
+      svg.addEventListener('pointerleave', hide);
+      svg.addEventListener('focus', () => show(current));
+      svg.addEventListener('blur', hide);
+      svg.addEventListener('keydown', event => {
+        if (event.key === 'ArrowLeft') { show(current - 1); event.preventDefault(); }
+        if (event.key === 'ArrowRight') { show(current + 1); event.preventDefault(); }
+      });
+      host.append(svg, tip);
+    });
+    return card;
+  };
+  const peaks = byId('peaks');
+  allSeries.forEach(series => {
+    byId('charts').appendChild(resourceChart(series));
+    const last = series.points[series.points.length - 1];
+    peaks.appendChild(el('tr', {}, [
+      el('td', { text: series.title }),
+      el('td', { cls: 'num', text: series.points.length ? `${number(series.peak)} ${series.unit}` : '' }),
+      el('td', { cls: 'num', text: last ? `${number(last.v)} ${series.unit}` : '' }),
+      el('td', { cls: 'num', text: number(series.points.length) })
+    ]));
+  });
+  if (!allSeries.length) peaks.appendChild(el('tr', {}, [el('td', { span: 4, cls: 'empty', text: 'No resource samples in this session.' })]));
+  Object.keys(report.settings).sort().forEach(name => fact(byId('settings'), name, report.settings[name]));
+
+  const costFacts = byId('costFacts');
+  const peakOf = key => allSeries.find(series => series.key === key && series.points.length);
+  fact(costFacts, 'Wall time', duration(report.timings.wallMs) || 'not recorded');
+  fact(costFacts, 'Sync, all workers', duration(report.timings.syncMs) || 'nothing pulled');
+  fact(costFacts, 'Replay, all workers', duration(report.timings.replayMs) || 'none');
+  [['processMb', 'Peak memory, all JVMs'], ['workerHeapMb', 'Peak heap of a worker'], ['diskMb', 'Peak disk use']].forEach(([key, label]) => {
+    const series = peakOf(key);
+    if (series) fact(costFacts, label, `${number(series.peak)} ${series.unit}`);
+  });
+
+  // ---------- Hours ----------
+  const hourPages = paged({ body: 'hours', info: 'hourInfo', prev: 'hourPrev', next: 'hourNext' }, () => report.hours, hour => el('tr', {}, [
+    el('td', { cls: 'mono', text: hour.hour }),
+    el('td', {}, [el('span', { cls: 'tag' }, [swatch(hour.done ? 'ok' : 'bad'), el('span', { text: hour.done ? 'done' : `failed: ${hour.failure || ''}` })])]),
+    el('td', { cls: 'num', text: number(hour.runs) }), el('td', { cls: 'num', text: number(hour.runs - (hour.verdicts.match || 0)) }),
+    el('td', { cls: 'num', text: duration(hour.syncMs) }), el('td', { cls: 'num', text: duration(hour.replayMs) }),
+    el('td', { cls: 'num', text: megabytes(hour.rawBytes) }), el('td', { cls: 'num', text: megabytes(hour.packBytes) }),
+    el('td', { cls: 'num', text: hour.peakHeapMb ? `${hour.peakHeapMb} MB` : '' })
+  ]), 9, 'No hour was replayed.', 'hour');
+  hourPages.render();
+
+  // ---------- Which view is shown: the part of the address after "#" decides ----------
+  const viewNames = { overview: 'Overview', groups: 'Not a Match', rules: 'Rules', coverage: 'Coverage', resources: 'Resources', hours: 'Hours' };
+  const route = () => {
+    const [name, ...rest] = decodeURIComponent(location.hash.slice(1)).split(':');
+    const view = viewNames[name] ? name : 'overview';
+    Object.keys(viewNames).forEach(key => { byId(`view-${key}`).hidden = key !== view; });
+    document.querySelectorAll('#nav a').forEach(link => link.dataset.view === view ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current'));
+    // On a narrow screen the navigation is one row that scrolls sideways: keep the open view in sight.
+    document.querySelector('#nav a[aria-current]').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    byId('crumb').textContent = viewNames[view];
+    if (view === 'groups' && verdictTitle[rest[0]]) setVerdictFilter(rest[0]);
+    if (view === 'coverage') openFile(rest[0], Number(rest[1]) || null);
+    if (!rest.length || view !== 'coverage') window.scrollTo(0, 0);
+  };
+  window.addEventListener('hashchange', route);
+  route();
+</script>
+</body>
+</html>

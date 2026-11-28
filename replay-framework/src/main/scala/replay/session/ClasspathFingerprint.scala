@@ -1,0 +1,39 @@
+package replay.session
+
+import com.google.inject.Inject
+import com.google.inject.Singleton
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.security.MessageDigest
+import scala.jdk.CollectionConverters._
+import scala.util.Using
+
+// R11: a SHA-256 over everything on the replay classpath. If it differs, the code under test changed.
+@Singleton
+class ClasspathFingerprint @Inject() () {
+
+  def compute(): String = {
+    val digest = MessageDigest.getInstance("SHA-256")
+    System.getProperty("java.class.path").split(File.pathSeparator).toVector.filter(_.nonEmpty).sorted.foreach {
+      entry =>
+        filesOf(Paths.get(entry)).foreach { case (name, file) =>
+          digest.update(name.getBytes(StandardCharsets.UTF_8))
+          digest.update(Files.readAllBytes(file))
+        }
+    }
+    digest.digest().map(byte => f"$byte%02x").mkString
+  }
+
+  private def filesOf(entry: Path): Vector[(String, Path)] =
+    if (Files.isDirectory(entry))
+      Using.resource(Files.walk(entry)) { walk =>
+        walk.iterator().asScala.filter(Files.isRegularFile(_)).toVector.map(file =>
+          entry.relativize(file).toString -> file
+        ).sortBy(_._1)
+      }
+    else if (Files.isRegularFile(entry)) Vector(entry.getFileName.toString -> entry)
+    else Vector.empty
+}
