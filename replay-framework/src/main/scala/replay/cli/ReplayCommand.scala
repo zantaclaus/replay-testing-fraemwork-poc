@@ -161,15 +161,16 @@ class ReplayCommand @Inject() (
     val current = classpathFingerprint.compute()
     replayOptions.get("resume") match {
       case Some(id) =>
-        sessionStore.load(id).flatMap { saved =>
-          if (saved.fingerprint == current) Right(saved)
-          else
-            Left(
-              ReplayError.ResumeRefused(
-                s"the code changed since session ${saved.session} started (fingerprint ${saved.fingerprint.take(12)} then, " +
-                  s"${current.take(12)} now). Start a new session: the store is reused, so only the replay runs again"
+        sessionStore.load(id).left.map[ReplayError](error => ReplayError.ResumeRefused(error.message)).flatMap {
+          saved =>
+            if (saved.fingerprint == current) Right(saved)
+            else
+              Left(
+                ReplayError.ResumeRefused(
+                  s"the code changed since session ${saved.session} started (fingerprint ${saved.fingerprint.take(12)} then, " +
+                    s"${current.take(12)} now). Start a new session: the store is reused, so only the replay runs again"
+                )
               )
-            )
         }
       case None =>
         // "latest" must be looked up now: once this session is saved, it is the latest one itself.

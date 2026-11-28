@@ -7,7 +7,9 @@ import io.circe.syntax.EncoderOps
 import java.nio.file.Files
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.ThreadLocalRandom
+import replay.adapter.ReplayAdapter
 import replay.config.ReplaySettings
 import replay.model.ReplayError
 import replay.store.DataLayout
@@ -16,13 +18,17 @@ import scala.util.Try
 import scala.util.Using
 
 @Singleton
-class SessionStore @Inject() (dataLayout: DataLayout, replaySettings: ReplaySettings) {
+class SessionStore @Inject() (dataLayout: DataLayout, replaySettings: ReplaySettings, replayAdapter: ReplayAdapter) {
 
-  private val Stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+  private val Stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
   private val Latest = "latest"
 
   def newId(): String =
-    f"${LocalDateTime.now(replaySettings.productionZone).format(Stamp)}-${ThreadLocalRandom.current().nextInt(0x10000)}%04x"
+    "%s-%04x".formatLocal(
+      Locale.ROOT,
+      LocalDateTime.now(replaySettings.productionZone).format(Stamp),
+      ThreadLocalRandom.current().nextInt(0x10000)
+    )
 
   def save(state: SessionState): Either[ReplayError, Unit] =
     Try {
@@ -32,23 +38,45 @@ class SessionStore @Inject() (dataLayout: DataLayout, replaySettings: ReplaySett
       ()
     }.toEither.left.map(error => ReplayError.Io(s"cannot write the session state: $error"))
 
+  // The session with this id, or with "latest" the newest session of this agent.
   def load(idOrLatest: String): Either[ReplayError, SessionState] =
-    resolve(idOrLatest).flatMap { id =>
-      Try(Files.readString(dataLayout.sessionDirectory(id).resolve(DataLayout.SessionFile))).toEither.left
-        .map(error => s"$error")
-        .flatMap(text => decode[SessionState](text).left.map(_.getMessage))
-        .left
-        .map(problem => ReplayError.ResumeRefused(s"session '$id' cannot be read: $problem"))
-    }
-
-  private def resolve(idOrLatest: String): Either[ReplayError, String] =
     if (idOrLatest == Latest)
-      Using(Files.list(dataLayout.sessionsRoot))(
-        _.iterator().asScala.map(_.getFileName.toString).filter(_.headOption.exists(_.isDigit)).toVector
-          .sorted.lastOption
-      ).toOption.flatten
-        .toRight(ReplayError.ResumeRefused("there is no earlier session"))
-    else Right(idOrLatest)
+      ownSessions.sortBy(state => (state.startedAt, state.session)).lastOption
+        .toRight(ReplayError.Setup(s"there is no earlier session of agent '${replayAdapter.name}'"))
+    else
+      read(idOrLatest).flatMap { state =>
+        if (state.agent == replayAdapter.name) Right(state)
+        else
+          Left(
+            ReplayError.Setup(
+              s"session '$idOrLatest' belongs to agent '${state.agent}', not to '${replayAdapter.name}'"
+            )
+          )
+      }
+
+  private def read(id: String): Either[ReplayError, SessionState] =
+    Try(Files.readString(dataLayout.sessionDirectory(id).resolve(DataLayout.SessionFile))).toEither.left
+      .map(error => s"$error")
+      .flatMap(text => decode[SessionState](text).left.map(_.getMessage))
+      .left
+      .map(problem => s"session '$id' cannot be read: $problem")
+      .flatMap { state =>
+        if (state.schemaVersion == SessionState.SchemaVersion) Right(state)
+        else
+          Left(
+            s"session '$id' cannot be read: it was written with schema version ${state.schemaVersion}, " +
+              s"this tool reads version ${SessionState.SchemaVersion}"
+          )
+      }
+      .left
+      .map(ReplayError.Setup(_))
+
+  // All agents share the sessions folder, and the ids of two sessions of the same second sort by chance.
+  // So the sessions are read: the agent and the time a session started are in its state.
+  private def ownSessions: Vector[SessionState] =
+    Using(Files.list(dataLayout.sessionsRoot))(
+      _.iterator().asScala.map(_.getFileName.toString).filter(_.headOption.exists(_.isDigit)).toVector
+    ).getOrElse(Vector.empty).flatMap(id => read(id).toOption).filter(_.agent == replayAdapter.name)
 }
 
 object SessionStore {

@@ -1,8 +1,10 @@
 package replay.model
 
 import java.time.LocalDate
+import java.util.Locale
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
+import replay.TestLocale
 
 class HourIdSpec extends AnyWordSpec with Matchers {
 
@@ -15,6 +17,13 @@ class HourIdSpec extends AnyWordSpec with Matchers {
     "refuse a key that is not an hour" in {
       HourId.parse("2026112824") shouldBe Left("'2026112824' is not an hour (expected yyyyMMddHH)")
       HourId.parse("20261128") shouldBe Left("'20261128' is not an hour (expected yyyyMMddHH)")
+    }
+
+    "write its key in the same digits on every machine" in {
+      // A machine that is set to Arabic with its own digits would write the hour of the day in other signs.
+      TestLocale.under(Locale.forLanguageTag("ar-SA-u-nu-arab")) {
+        HourId(date = LocalDate.of(2026, 11, 28), hour = 7).key
+      } shouldBe "2026112807"
     }
 
     "step over midnight" in {

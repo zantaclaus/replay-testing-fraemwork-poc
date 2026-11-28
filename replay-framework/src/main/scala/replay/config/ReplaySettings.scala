@@ -150,7 +150,23 @@ object ReplaySettings {
       Some("replay.jvm.heapMb must be between 128 and 1024 (N3)").filter(_ =>
         settings.heapMb < 128 || settings.heapMb > 1024
       ),
-      Some("replay.runTimeLimitMs must be at least 1").filter(_ => settings.runTimeLimitMs < 1)
+      Some("replay.runTimeLimitMs must be at least 1").filter(_ => settings.runTimeLimitMs < 1),
+      Some("replay.store.maxGb must be at least 1").filter(_ => settings.storeMaxGb < 1),
+      Some("replay.store.gzipLevel must be between 0 and 9").filter(_ =>
+        settings.gzipLevel < 0 || settings.gzipLevel > 9
+      ),
+      Some("replay.warehouse.queryTimeoutSeconds must be at least 1").filter(_ =>
+        settings.warehouse.queryTimeoutSeconds < 1
+      ),
+      Some("replay.resources.intervalMs and replay.resources.workerHeapIntervalMs must be at least 1").filter(_ =>
+        settings.resourceIntervalMs < 1 || settings.workerHeapIntervalMs < 1
+      ),
+      Some("replay.cleanup.sessionDays and replay.cleanup.packDays must be at least 1").filter(_ =>
+        settings.cleanupSessionDays < 1 || settings.cleanupPackDays < 1
+      ),
+      Some("replay.report.maxRunIdsPerGroup and replay.compare.maxDifferencesPerRun must be at least 1").filter(_ =>
+        settings.maxRunIdsPerGroup < 1 || settings.maxDifferencesPerRun < 1
+      )
     ).flatten
     if (problems.isEmpty) Right(settings) else Left(ReplayError.Setup(problems.mkString("; ")))
   }

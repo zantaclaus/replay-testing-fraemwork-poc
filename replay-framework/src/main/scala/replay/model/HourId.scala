@@ -3,6 +3,7 @@ package replay.model
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import scala.util.Try
 
 // One clock hour in the production time zone. It is the unit of work because it matches the warehouse partitions.
@@ -11,7 +12,7 @@ final case class HourId(
     hour: Int
 ) {
   def datadate: String = date.format(HourId.DateFormat)
-  def key: String = f"$datadate$hour%02d"
+  def key: String = "%s%02d".formatLocal(Locale.ROOT, datadate, hour)
   def start: LocalDateTime = date.atTime(hour, 0)
   def next: HourId = HourId.of(start.plusHours(1))
   def previous: HourId = HourId.of(start.minusHours(1))

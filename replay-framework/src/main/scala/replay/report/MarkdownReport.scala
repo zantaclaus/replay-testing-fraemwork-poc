@@ -2,6 +2,8 @@ package replay.report
 
 import com.google.inject.Inject
 import com.google.inject.Singleton
+import java.util.Locale
+import replay.model.RuleStatus
 import replay.model.Verdict
 
 @Singleton
@@ -20,11 +22,12 @@ class MarkdownReport @Inject() () {
       s"| ${group.verdict.title} | ${group.reasonKind.name}: ${cell(group.reason)} | ${group.runs} | ${percent(group.share)} | ${group.firstHour} | `${group.reproduce}` |"
     }
     val ruleRows = report.rules.map { rule =>
-      val used = if (rule.status == "approved") rule.hits.toString else s"would cover ${rule.proposedHits}"
+      val used =
+        if (rule.status == RuleStatus.Approved.name) rule.hits.toString else s"would cover ${rule.proposedHits}"
       s"| ${rule.id} | ${rule.kind} | ${rule.status} | `${rule.pattern}` | ${cell(rule.reason)} | $used |"
     }
     val failedHours = report.hours.filterNot(_.done).map(hour => s"- ${hour.hour}: ${hour.failure.getOrElse("failed")}")
-    val unusedRules = report.rules.filter(rule => rule.status == "approved" && rule.hits == 0).map(_.id)
+    val unusedRules = report.rules.filter(rule => rule.status == RuleStatus.Approved.name && rule.hits == 0).map(_.id)
 
     (Vector(
       s"# Replay report: ${report.agent}",
@@ -68,7 +71,7 @@ class MarkdownReport @Inject() () {
       "| Measure | Peak | Points |",
       "|---|---:|---:|"
     ) ++ report.resources.series.map { series =>
-      f"| ${series.title} | ${series.peak}%,.0f ${series.unit} | ${series.points.size} |"
+      "| %s | %,.0f %s | %d |".formatLocal(Locale.ROOT, series.title, series.peak, series.unit, series.points.size)
     } ++ Vector(
       "",
       "## Hours that failed",
@@ -105,7 +108,7 @@ class MarkdownReport @Inject() () {
 
   private def share(count: Long, total: Long): Double = if (total > 0) count.toDouble / total else 0.0
 
-  private def percent(value: Double): String = f"${value * 100}%.2f%%"
+  private def percent(value: Double): String = "%.2f%%".formatLocal(Locale.ROOT, value * 100)
 
   private def reasons(why: Vector[String]): String = if (why.isEmpty) "" else why.mkString(" (", "; ", ")")
 

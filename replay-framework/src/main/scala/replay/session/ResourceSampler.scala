@@ -30,9 +30,10 @@ class ResourceSampler @Inject() (
 
   def start(session: String): Unit = {
     val file = dataLayout.sessionDirectory(session).resolve(DataLayout.ResourcesFile)
+    // A resumed session goes on in the file it has. The chart shows the pause as a break in the line.
     Try {
       Files.createDirectories(file.getParent)
-      Files.writeString(file, ResourceSampler.Header + "\n")
+      if (Files.exists(file)) () else Files.writeString(file, ResourceSampler.Header + "\n")
     }
     val scheduled = Executors.newSingleThreadScheduledExecutor { (task: Runnable) =>
       val thread = new Thread(task, "replay-resources")
@@ -49,7 +50,11 @@ class ResourceSampler @Inject() (
   }
 
   def stop(session: String): Unit = {
-    timer.foreach(_.shutdownNow())
+    // A sample that is being written is finished first, so that two samples never write at the same time.
+    timer.foreach { scheduled =>
+      scheduled.shutdown()
+      scheduled.awaitTermination(ResourceSampler.StopWaitSeconds, TimeUnit.SECONDS)
+    }
     timer = None
     sample(dataLayout.sessionDirectory(session).resolve(DataLayout.ResourcesFile))
   }
@@ -94,4 +99,5 @@ class ResourceSampler @Inject() (
 
 object ResourceSampler {
   val Header = "epochMs,schedulerHeapMb,processMb,jvms,diskMb"
+  private val StopWaitSeconds = 10L
 }

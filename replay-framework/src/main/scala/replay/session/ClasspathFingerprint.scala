@@ -1,6 +1,8 @@
 package replay.session
 
 import com.google.inject.Inject
+import java.lang.{Long => JavaLong}
+import java.nio.ByteBuffer
 import com.google.inject.Singleton
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -20,8 +22,14 @@ class ClasspathFingerprint @Inject() () {
     System.getProperty("java.class.path").split(File.pathSeparator).toVector.filter(_.nonEmpty).sorted.foreach {
       entry =>
         filesOf(Paths.get(entry)).foreach { case (name, file) =>
-          digest.update(name.getBytes(StandardCharsets.UTF_8))
-          digest.update(Files.readAllBytes(file))
+          val content = Files.readAllBytes(file)
+          // The length of the name and of the content go in too: two different sets of files can then never
+          // give the same stream of bytes.
+          val name8 = name.getBytes(StandardCharsets.UTF_8)
+          digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(name8.length).array())
+          digest.update(name8)
+          digest.update(ByteBuffer.allocate(JavaLong.BYTES).putLong(content.length.toLong).array())
+          digest.update(content)
         }
     }
     digest.digest().map(byte => f"$byte%02x").mkString

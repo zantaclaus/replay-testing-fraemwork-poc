@@ -10,6 +10,8 @@ object ExitCode {
   case object Io extends ExitCode(12)
   case object ResumeRefused extends ExitCode(13)
   case object Fatal extends ExitCode(20)
+  // No error carries this code. The JVM itself ends with it on Ctrl-C. It is listed here so that every exit code
+  // of the tool is in one place.
   case object Interrupted extends ExitCode(130)
 }
 

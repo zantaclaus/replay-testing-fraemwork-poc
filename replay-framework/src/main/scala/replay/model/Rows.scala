@@ -1,6 +1,7 @@
 package replay.model
 
 import java.time.Instant
+import java.util.Locale
 
 sealed abstract class RowKind(val name: String)
 
@@ -8,10 +9,11 @@ object RowKind {
   case object Input extends RowKind("INPUT")
   case object Output extends RowKind("OUTPUT")
 
-  def parse(name: String): Either[String, RowKind] = name.toUpperCase match {
+  // The locale of the machine must not decide how a name is read: with a Turkish locale "input" has another capital I.
+  def parse(name: String): Either[String, RowKind] = name.toUpperCase(Locale.ROOT) match {
     case Input.name => Right(Input)
     case Output.name => Right(Output)
-    case other => Left(s"unknown row kind '$other'")
+    case _ => Left(s"unknown row kind '$name'")
   }
 }
 

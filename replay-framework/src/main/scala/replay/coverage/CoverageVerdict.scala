@@ -2,6 +2,7 @@ package replay.coverage
 
 import com.google.inject.Inject
 import com.google.inject.Singleton
+import java.util.Locale
 
 final case class CoverageFacts(
     fullDays: Int,
@@ -30,7 +31,10 @@ class CoverageVerdict @Inject() () {
       Some(s"the window is ${facts.fullDays} full days, at least $MinFullDays are needed")
         .filter(_ => facts.fullDays < MinFullDays),
       Some(s"${facts.unfinishedHours} hours are not done").filter(_ => facts.unfinishedHours > 0),
-      Some(f"the error share is ${facts.errorShare * 100}%.2f%%, at most ${MaxErrorShare * 100}%.0f%% is allowed")
+      Some(
+        "the error share is %.2f%%, at most %.0f%% is allowed"
+          .formatLocal(Locale.ROOT, facts.errorShare * 100, MaxErrorShare * 100)
+      )
         .filter(_ => facts.errorShare > MaxErrorShare),
       if (facts.measured) None else Some("coverage was not measured")
     ).flatten

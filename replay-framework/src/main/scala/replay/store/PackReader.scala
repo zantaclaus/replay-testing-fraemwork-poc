@@ -68,27 +68,33 @@ class PackReader @Inject() () {
     for {
       _ <- manifest(pack)
       all <- entries(pack)
-      count <- Using(new RandomAccessFile(pack.resolve(DataLayout.RunsFile).toFile, "r")) { file =>
-        val chosen = all.filter(wanted)
-        chosen.foreach { entry =>
-          handle(readOne(file = file, entry = entry).left.map(detail =>
-            BadRecord(runId = entry.runId, detail = detail)
-          ))
-        }
-        chosen.size.toLong
-      }.toEither.left.map(error => ReplayError.Io(s"bad pack ${pack.getFileName}: $error"))
-    } yield count
+      file <- Try(new RandomAccessFile(pack.resolve(DataLayout.RunsFile).toFile, "r")).toEither.left
+        .map(error => ReplayError.Io(s"bad pack ${pack.getFileName}: $error"))
+    } yield
+    // What `handle` throws is a failure of the caller, not of the pack: it is passed on as it is.
+    Using.resource(file) { open =>
+      val chosen = all.filter(wanted)
+      chosen.foreach { entry =>
+        handle(readOne(file = open, entry = entry).left.map(detail => BadRecord(runId = entry.runId, detail = detail)))
+      }
+      chosen.size.toLong
+    }
 
   private def readOne(file: RandomAccessFile, entry: PackEntry): Either[String, RecordedRun] =
-    Try {
-      val compressed = new Array[Byte](entry.length)
-      file.seek(entry.offset)
-      file.readFully(compressed)
-      Using.resource(new GZIPInputStream(new ByteArrayInputStream(compressed), 64 * 1024))(_.readAllBytes())
-    }.toEither.left
-      .map(error => s"unreadable record: $error")
+    bytesOf(file = file, entry = entry)
       .flatMap(bytes => parseByteArray(bytes).left.map(error => s"record is not JSON: ${error.message}"))
       .flatMap(json => json.as[RecordedRun].left.map(error => s"record has the wrong shape: ${error.message}"))
+
+  // A damaged index must never make the reader ask for more memory than the file is long.
+  private def bytesOf(file: RandomAccessFile, entry: PackEntry): Either[String, Array[Byte]] =
+    if (entry.offset >= 0 && entry.length >= 0 && entry.offset + entry.length <= file.length())
+      Try {
+        val compressed = new Array[Byte](entry.length)
+        file.seek(entry.offset)
+        file.readFully(compressed)
+        Using.resource(new GZIPInputStream(new ByteArrayInputStream(compressed), 64 * 1024))(_.readAllBytes())
+      }.toEither.left.map(error => s"unreadable record: $error")
+    else Left("unreadable record: the index points outside the runs file")
 }
 
 object PackReader {

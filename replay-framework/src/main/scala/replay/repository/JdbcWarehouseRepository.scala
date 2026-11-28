@@ -5,6 +5,7 @@ import com.google.inject.Singleton
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.Timestamp
+import java.util.Locale
 import replay.adapter.ReplayAdapter
 import replay.config.ReplaySettings
 import replay.model.CallRow
@@ -58,21 +59,32 @@ class JdbcWarehouseRepository @Inject() (
     val sql = s"SELECT run_id, work_item_id, agent_name, state_id, kind, payload, $subject, tenant_id, created_at, " +
       s"datadate, hour FROM ${warehouse.taskTable} WHERE ${in(partitions)} AND agent_name = ? " +
       s"AND run_id IN (${marks(runIds.size)})"
+    // A row of a kind the tool does not know is never handed on as if it were an INPUT row. The query is read
+    // to its end, and then it fails with the first such kind.
+    var unknownKind: Option[String] = None
     query(sql = sql, values = values(partitions) ++ Vector(data.agentName) ++ runIds) { row =>
-      handle(
-        TaskRow(
-          runId = row.getString(1),
-          workItemId = row.getLong(2),
-          agentName = row.getString(3),
-          stateId = row.getInt(4),
-          kind = RowKind.parse(row.getString(5)).getOrElse(RowKind.Input),
-          payload = Option(row.getString(6)).getOrElse(JdbcWarehouseRepository.NullJson),
-          subjectId = NoPrint(row.getLong(7)),
-          tenantId = row.getInt(8),
-          createdAt = row.getTimestamp(9).toInstant,
-          partition = partition(datadate = row.getString(10), hourOfDay = row.getInt(11), fallback = hour)
-        )
-      )
+      RowKind.parse(Option(row.getString(5)).getOrElse("")) match {
+        case Left(problem) => unknownKind = unknownKind.orElse(Some(s"$problem in run ${row.getString(1)}"))
+        case Right(kind) =>
+          handle(
+            TaskRow(
+              runId = row.getString(1),
+              workItemId = row.getLong(2),
+              agentName = row.getString(3),
+              stateId = row.getInt(4),
+              kind = kind,
+              payload = Option(row.getString(6)).getOrElse(JdbcWarehouseRepository.NullJson),
+              subjectId = NoPrint(row.getLong(7)),
+              tenantId = row.getInt(8),
+              createdAt = row.getTimestamp(9).toInstant,
+              partition = partition(datadate = row.getString(10), hourOfDay = row.getInt(11), fallback = hour)
+            )
+          )
+      }
+    }.flatMap { rows =>
+      unknownKind.fold[Either[ReplayError, Long]](Right(rows)) { problem =>
+        Left(ReplayError.Io(s"the task table of hour ${hour.key} cannot be read: $problem"))
+      }
     }
   }
 
@@ -106,7 +118,7 @@ class JdbcWarehouseRepository @Inject() (
   private def marks(count: Int): String = Vector.fill(count)("?").mkString(", ")
 
   private def partition(datadate: String, hourOfDay: Int, fallback: HourId): HourId =
-    HourId.parse(f"$datadate$hourOfDay%02d").getOrElse(fallback)
+    HourId.parse("%s%02d".formatLocal(Locale.ROOT, datadate, hourOfDay)).getOrElse(fallback)
 
   // Runs one query on a borrowed connection and hands every row to `each`. Returns the number of rows.
   private def query(sql: String, values: Vector[Any])(each: ResultSet => Unit): Either[ReplayError, Long] =

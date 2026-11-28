@@ -7,6 +7,7 @@ import java.nio.file.Files
 import replay.config.ReplayOptions
 import replay.logging.Logging
 import replay.model.ReplayError
+import replay.precheck.Prechecks
 import replay.session.SessionComparer
 import replay.session.SessionComparison
 import replay.session.SessionStore
@@ -19,6 +20,7 @@ import scala.util.Try
 class ReplayCompareCommand @Inject() (
     replayOptions: ReplayOptions,
     dataLayout: DataLayout,
+    prechecks: Prechecks,
     sessionStore: SessionStore,
     sessionComparer: SessionComparer
 )(implicit executionContext: ExecutionContext)
@@ -30,6 +32,8 @@ class ReplayCompareCommand @Inject() (
   override def run(): EitherT[Future, ReplayError, Unit] =
     EitherT.fromEither[Future] {
       for {
+        // S1: the comparison names recorded runs, and it is written into the report folder.
+        _ <- prechecks.storeEnvironment()
         base <- replayOptions.require("base").flatMap(sessionStore.load)
         head <- replayOptions.require("head").flatMap(sessionStore.load)
         comparison <- sessionComparer.compare(base = base, head = head)

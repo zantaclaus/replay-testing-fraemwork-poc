@@ -1,5 +1,6 @@
 package replay.repository
 
+import java.lang.{Boolean => JavaBoolean}
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -54,7 +55,7 @@ class JdbcWarehouseRepositorySpec extends AnyWordSpec with Matchers {
     val repository = new JdbcWarehouseRepository(TestSettings.load(), adapter, connector)
 
     def rowCount(count: Int): Unit = {
-      val answers = Vector.fill(count)(java.lang.Boolean.TRUE) :+ java.lang.Boolean.FALSE
+      val answers = Vector.fill(count)(JavaBoolean.TRUE) :+ JavaBoolean.FALSE
       doReturn(answers.head, answers.tail: _*).when(rows).next()
       ()
     }
@@ -128,6 +129,19 @@ class JdbcWarehouseRepositorySpec extends AnyWordSpec with Matchers {
       verify(fixture.statement).setString(7, "agent-a")
       verify(fixture.statement).setString(8, "r-1")
       verify(fixture.statement).setString(9, "r-2")
+    }
+
+    "refuse a task row of a kind it does not know, instead of reading it as an INPUT row" in {
+      val fixture = new Fixture(needsSubjectId = true)
+      fixture.rowCount(1)
+      doReturn("r-7").when(fixture.rows).getString(1)
+      doReturn("DRAFT").when(fixture.rows).getString(5)
+      val read = mutable.Buffer.empty[TaskRow]
+
+      fixture.repository.taskRows(hour = hour, runIds = Vector("r-7"))(read += _) shouldBe Left(
+        ReplayError.Io(s"the task table of hour ${hour.key} cannot be read: unknown row kind 'DRAFT' in run r-7")
+      )
+      read.toVector shouldBe Vector.empty
     }
 
     "not ask the warehouse for the personal identifier when the adapter does not need it" in {

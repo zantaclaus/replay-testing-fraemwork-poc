@@ -24,10 +24,10 @@ import replay.wiring.EngineWiring
 import replay.wiring.TaskRun
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContext
+import scala.concurrent.Future
 import scala.concurrent.duration.DurationLong
 import scala.util.Failure
 import scala.util.Success
-import scala.util.Try
 
 // Replays one recorded run through the new path and decides its verdict. See docs/2-architecture.md, section 2.6.
 // One instance belongs to one worker and replays one run at a time.
@@ -43,10 +43,11 @@ class RunReplayer @Inject() (
     differenceRenderer: DifferenceRenderer
 )(implicit executionContext: ExecutionContext) {
 
-  private var wiring: Option[ReplayWiring] = None
+  private var wiring: Either[ReplayError, ReplayWiring] =
+    Left(ReplayError.Fatal("the production wiring was not prepared"))
 
   def prepare(): Either[ReplayError, Unit] =
-    productionWiring.build().map(built => wiring = Some(built))
+    productionWiring.build().map(built => wiring = Right(built))
 
   def replay(run: RecordedRun): RunResult = {
     val started = System.nanoTime()
@@ -78,31 +79,50 @@ class RunReplayer @Inject() (
     else None
 
   private def execute(run: RecordedRun, state: replayAdapter.State): RunResult = wiring match {
-    case None => couldnt(run = run, kind = ReasonKind.UnitFailed, detail = "the production wiring was not prepared")
-    case Some(current) =>
+    case Left(problem) => couldnt(run = run, kind = ReasonKind.UnitFailed, detail = problem.message)
+    case Right(current) =>
       current.recording.begin(run = run, context = replayAdapter.requestContext(run))
       val task = engineWiring.runTask(injector = current.injector, path = replayAdapter.taskPath, state = state)
-      Try(Await.ready(task, replaySettings.runTimeLimitMs.millis)) match {
-        case Failure(_: TimeoutException) => timedOut(run = run, current = current)
-        case _ =>
+      waitFor(task) match {
+        case RunReplayer.TimedOut => timedOut(run = run, current = current)
+        case RunReplayer.Interrupted => interrupted(run = run, current = current)
+        case RunReplayer.Ended =>
           val lastCall = current.recording.lastCall.fold("no downstream call")(_.label)
           val ledger = current.recording.end()
           task.value match {
             case Some(Success(taskRun)) => compare(run = run, taskRun = taskRun, ledger = ledger)
             case Some(Failure(error)) =>
               failed(run = run, ledger = ledger, error = s"${error.getClass.getSimpleName} after $lastCall")
-            case None => failed(run = run, ledger = ledger, error = s"interrupted after $lastCall")
+            case None => couldnt(run = run, kind = ReasonKind.UnitFailed, detail = s"no result after $lastCall")
           }
       }
   }
 
+  private def waitFor(task: Future[_]): RunReplayer.Waited =
+    try {
+      Await.ready(task, replaySettings.runTimeLimitMs.millis)
+      RunReplayer.Ended
+    } catch {
+      case _: TimeoutException => RunReplayer.TimedOut
+      case _: InterruptedException => RunReplayer.Interrupted
+    }
+
   // N6. The handler may still be running, so its recording is dropped and a fresh object graph is built:
   // a late call from the timed-out run can then never consume the recorded calls of the next run.
+  // When the graph cannot be built again, the reason is kept: every later run reports it.
   private def timedOut(run: RecordedRun, current: ReplayWiring): RunResult = {
     val lastCall = current.recording.lastCall.fold("no downstream call")(_.label)
     current.recording.end()
-    wiring = productionWiring.build().toOption
+    wiring = productionWiring.build()
     couldnt(run = run, kind = ReasonKind.Timeout, detail = s"after $lastCall")
+  }
+
+  // The worker is being stopped. The recording is closed, and the thread stays interrupted so that the worker ends.
+  private def interrupted(run: RecordedRun, current: ReplayWiring): RunResult = {
+    val lastCall = current.recording.lastCall.fold("no downstream call")(_.label)
+    current.recording.end()
+    Thread.currentThread().interrupt()
+    couldnt(run = run, kind = ReasonKind.UnitFailed, detail = s"interrupted after $lastCall")
   }
 
   private def failed(run: RecordedRun, ledger: CallLedger, error: String): RunResult = {
@@ -174,4 +194,11 @@ class RunReplayer @Inject() (
       outcome = None,
       micros = 0L
     )
+}
+
+object RunReplayer {
+  private sealed trait Waited
+  private case object Ended extends Waited
+  private case object TimedOut extends Waited
+  private case object Interrupted extends Waited
 }
