@@ -358,5 +358,5 @@ What we expect to break:
 | Named arguments | Followed for Scala calls with more than one argument. Java APIs cannot take them |
 | Injected dependencies named by their full type | Followed (`replaySettings: ReplaySettings`, `packReader: PackReader`) |
 | Positive conditions | Followed: no `if (!x)` in the main sources |
-| One spec per class | Not yet: 26 spec classes for about 85 source files |
+| One spec per class | Not yet: 24 of the 85 source files of the framework have a spec of their own. Many of the others are covered only by the end-to-end spec of the sample agent |
 | Few libraries | Every addition is listed in [3-decisions.md](3-decisions.md#libraries-the-framework-adds), plus `circe-literal` in specs |
