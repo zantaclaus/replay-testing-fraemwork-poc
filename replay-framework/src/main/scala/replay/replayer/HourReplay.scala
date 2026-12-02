@@ -20,8 +20,10 @@ import replay.model.RecordedRun
 import replay.model.ReplayError
 import replay.model.RunRef
 import replay.model.RunResult
+import replay.model.UnitProgress
 import replay.model.UnitSummary
 import replay.model.Verdict
+import replay.progress.WorkerProgress
 import replay.store.BadRecord
 import replay.store.DataLayout
 import replay.store.PackReader
@@ -34,7 +36,8 @@ import scala.util.Using
 class HourReplay @Inject() (
     replaySettings: ReplaySettings,
     packReader: PackReader,
-    runReplayer: RunReplayer
+    runReplayer: RunReplayer,
+    workerProgress: WorkerProgress
 ) extends Logging {
 
   private val HeapSampleEvery = 256
@@ -47,17 +50,21 @@ class HourReplay @Inject() (
       _ <- Try(Files.createDirectories(output)).toEither.left.map(error =>
         ReplayError.Io(s"cannot create $output: $error")
       )
+      _ = workerProgress.expectRuns(wanted.fold(packReader.manifest(pack).fold(_ => 0L, _.runs))(_.size.toLong))
+      _ = workerProgress.enter(UnitProgress.Replaying)
       _ <- Using(resultsWriter(output.resolve(DataLayout.ResultsFile))) { results =>
         packReader.read(pack = pack, wanted = entry => wanted.forall(_.contains(entry.runId))) { record =>
           val result = record.fold(unreadable, replayOne)
           results.write(result.asJson.noSpaces)
           results.newLine()
           tally.add(result)
+          workerProgress.runReplayed()
           if (tally.runs % HeapSampleEvery == 0) tally.sampleHeap()
         }
       }.toEither.left
         .map[ReplayError](error => ReplayError.Io(s"cannot write results of hour ${hour.key}: $error"))
         .flatten
+      _ = workerProgress.enter(UnitProgress.Finishing)
       summary = tally.summary(replayMs = System.currentTimeMillis() - started)
       _ <- Try(Files.writeString(output.resolve(DataLayout.UnitFile), summary.asJson.noSpaces)).toEither.left
         .map(error => ReplayError.Io(s"cannot write the summary of hour ${hour.key}: $error"))

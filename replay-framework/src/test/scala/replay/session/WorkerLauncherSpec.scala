@@ -18,6 +18,8 @@ import replay.config.ReplayOptions
 import replay.coverage.CoverageAgent
 import replay.fixture.FixtureAdapter
 import replay.model.HourId
+import replay.model.UnitProgress
+import replay.progress.ProgressReader
 import replay.store.DataLayout
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContext
@@ -78,11 +80,13 @@ class WorkerLauncherSpec extends AnyWordSpec with Matchers with Eventually {
       ).map(Files.isRegularFile(_)) shouldBe Vector(true, true)
       verifyNoInteractions(fixture.coverageAgent)
       fixture.launcher.runningPids shouldBe Vector.empty
+      fixture.launcher.runningWorkers shouldBe Vector.empty
     }
 
     "know the worker that runs, stop it on request, and say how it ended and where its log is" in {
       // With a time scale of 1 the stand-in warehouse takes as long as the real one: seconds for one query.
       val fixture = new Fixture(sourceTimeScale = 1)
+      val before = System.currentTimeMillis()
 
       val ended = Future(fixture.run(Scheduler.SyncStep))(ExecutionContext.global)
       val pids = eventually {
@@ -90,8 +94,22 @@ class WorkerLauncherSpec extends AnyWordSpec with Matchers with Eventually {
         running.size shouldBe 1
         running
       }
+      val workers = fixture.launcher.runningWorkers
+      // The worker JVM reports its progress next to its log, under its own process id.
+      val reported = eventually {
+        val progress = new ProgressReader(fixture.layout)
+          .read(session = Session, hour = hour, step = Scheduler.SyncStep, pid = pids.head)
+        progress.map(_.phase) shouldBe Some(UnitProgress.Pulling)
+        progress
+      }
       val children = ProcessHandle.current().children().iterator().asScala.map(_.pid()).toVector
       fixture.launcher.stopAll()
+
+      workers.map(_.copy(startedAtMs = 0L)) shouldBe
+        Vector(RunningWorker(step = "sync", hour = hour, session = Session, pid = pids.head, startedAtMs = 0L))
+      workers.map(_.startedAtMs >= before) shouldBe Vector(true)
+      reported.map(progress => (progress.step, progress.hour, progress.pid, progress.runsDone)) shouldBe
+        Some(("sync", "2026112803", pids.head, 0L))
 
       Await.result(awaitable = ended, atMost = 20.seconds) shouldBe
         Left(s"the sync worker exited with code $Killed, see ${fixture.unit.resolve("sync.log")}")

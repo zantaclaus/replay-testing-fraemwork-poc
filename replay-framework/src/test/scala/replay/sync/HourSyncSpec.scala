@@ -32,6 +32,7 @@ import replay.model.RecordedRun
 import replay.model.ReplayError
 import replay.model.RowKind
 import replay.model.WorkItemRecord
+import replay.progress.WorkerProgress
 import replay.source.FetchSummary
 import replay.source.RunSource
 import replay.store.BadRecord
@@ -70,6 +71,7 @@ class HourSyncSpec extends AsyncWordSpec with Matchers {
     val source: RunSource = mock(classOf[RunSource])
     val assembler: PackAssembler = mock(classOf[PackAssembler])
     val writer: PackWriter = mock(classOf[PackWriter])
+    val progress: WorkerProgress = mock(classOf[WorkerProgress])
     val target: Path = Paths.get("made-up-store").resolve("10")
     doReturn(Right(())).when(writer).start(hour = hour, session = session, target = target)
     doReturn(fetched(Right(FetchSummary(runs = 500, queries = 3))))
@@ -84,7 +86,8 @@ class HourSyncSpec extends AsyncWordSpec with Matchers {
       replaySettings = TestSettings.load(Map("batchSize" -> "250")),
       runSource = source,
       packAssembler = assembler,
-      packWriter = writer
+      packWriter = writer,
+      workerProgress = progress
     )
 
     def wholeHour(): Future[Either[ReplayError, PackManifest]] =
@@ -99,8 +102,14 @@ class HourSyncSpec extends AsyncWordSpec with Matchers {
     )
     val layout = new DataLayout(replaySettings = settings, replayAdapter = adapter)
     private val writer = new PackWriter(dataLayout = layout, replayAdapter = adapter)
-    private val assembler =
-      new PackAssembler(replayAdapter = adapter, gzipMembers = new GzipMembers(settings), packWriter = writer)
+    // Not started, so it counts and writes no file.
+    private val progress = new WorkerProgress(settings)
+    private val assembler = new PackAssembler(
+      replayAdapter = adapter,
+      gzipMembers = new GzipMembers(settings),
+      packWriter = writer,
+      workerProgress = progress
+    )
     private val source = new SyntheticRunSource(
       replaySettings = settings,
       replayAdapter = adapter,
@@ -111,7 +120,8 @@ class HourSyncSpec extends AsyncWordSpec with Matchers {
       replaySettings = settings,
       runSource = source,
       packAssembler = assembler,
-      packWriter = writer
+      packWriter = writer,
+      workerProgress = progress
     )
 
     // What the generator recorded for every run of the hour, in the order of the run ids.
@@ -199,6 +209,19 @@ class HourSyncSpec extends AsyncWordSpec with Matchers {
       }
     }
 
+    "say that it pulls before the fetch, and that it finishes after it" in {
+      val fixture = new Fixture
+      fixture.wholeHour().map { synced =>
+        val order = callOrder(fixture.progress, fixture.writer, fixture.source)
+        order.verify(fixture.writer).start(hour = hour, session = session, target = fixture.target)
+        order.verify(fixture.progress).enter("pulling")
+        order.verify(fixture.source).fetchRuns(hour = hour, batchSize = 250, sink = fixture.assembler)
+        order.verify(fixture.progress).enter("finishing")
+        order.verify(fixture.writer).finish(any())
+        synced shouldBe Right(manifest)
+      }
+    }
+
     "fetch a few runs by id instead of the whole hour" in {
       val fixture = new Fixture
       val runIds = Vector("r-8", "r-9")
@@ -238,6 +261,7 @@ class HourSyncSpec extends AsyncWordSpec with Matchers {
       fixture.wholeHour().map { synced =>
         verify(fixture.writer, never()).finish(any())
         verify(fixture.writer).abort()
+        verify(fixture.progress, never()).enter("finishing")
         synced shouldBe Left(failed)
       }
     }

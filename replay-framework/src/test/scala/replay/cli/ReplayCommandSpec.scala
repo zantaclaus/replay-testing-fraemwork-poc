@@ -4,8 +4,10 @@ import com.typesafe.config.ConfigFactory
 import io.circe.jawn.decode
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.logging.Level
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
+import replay.TestLog
 import replay.config.ReplayOptions
 import replay.config.ReplaySettings
 import replay.fixture.FixtureSyntheticAgent
@@ -15,6 +17,7 @@ import replay.model.ReasonKind
 import replay.model.ReplayError
 import replay.model.Verdict
 import replay.report.Report
+import replay.session.ProgressReporter
 import scala.jdk.CollectionConverters._
 import scala.util.Using
 
@@ -136,6 +139,53 @@ class ReplayCommandSpec extends AnyWordSpec with Matchers {
         _.iterator().asScala.count(Files.isRegularFile(_))
       ) shouldBe 0
       files.map(_.getFileName.toString).filter(_.startsWith("runs.")).toSet shouldBe Set("runs.jsonl.gz", "runs.idx")
+    }
+
+    "show the progress of a session: the pull while it runs, and the line of every hour" in {
+      // A window and a store of its own, and a stand-in warehouse that takes real time: 60 ms for every run.
+      // Progress is read every second.
+      val ownRoot = Files.createTempDirectory("replay-command-spec-progress")
+      val first = HourId.parse("2026112709").toOption.get
+      val hours = Vector(first, first.next)
+
+      val (ended, lines) = TestLog.of(classOf[ProgressReporter]) {
+        Bootstrap.run(
+          arguments = Seq(
+            "--agent=fixture",
+            s"--dataRoot=$ownRoot",
+            s"--reportRoot=$reportRoot",
+            s"--from=${first.key}",
+            s"--to=${first.next.next.key}",
+            "--workers=2",
+            "--mock.runsPerHour=60",
+            "--mock.payloadKb=1",
+            "--batchSize=8",
+            "--warehouseQueries=2",
+            "--progressSeconds=1",
+            "--progress.workerIntervalMs=100",
+            "--mock.sourceModel.timeScale=1",
+            "--mock.sourceModel.fixedMs=100",
+            "--mock.sourceModel.perRunMs=60",
+            "--mock.sourceModel.countMs=1"
+          ),
+          command = classOf[ReplayCommand]
+        )
+      }
+      val text = lines.map(_._2)
+      def position(start: String): Int = text.indexWhere(_.startsWith(start))
+      def counters(word: String): Set[String] =
+        text.filter(_.contains(s" $word (")).map(_.dropWhile(_ != '(').takeWhile(_ != ')')).toSet
+
+      ended shouldBe Right(())
+      lines.map(_._1).toSet shouldBe Set(Level.INFO)
+      text.map(_.take(12)).toSet should contain allOf ("pulling     ", "in flight   ")
+      counters("pulled") shouldBe Set("(1/2", "(2/2")
+      counters("done") shouldBe Set("(1/2", "(2/2")
+      // Every hour is pulled first and replayed after that.
+      hours.map(hour => position(s"hour ${hour.key} pulled (") >= 0) shouldBe Vector(true, true)
+      hours.map { hour =>
+        position(s"hour ${hour.key} pulled (") < position(s"hour ${hour.key} done (")
+      } shouldBe Vector(true, true)
     }
 
     "refuse to resume a session that does not exist" in {

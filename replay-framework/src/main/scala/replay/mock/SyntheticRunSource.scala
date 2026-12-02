@@ -17,7 +17,8 @@ import scala.concurrent.Future
 import scala.util.Try
 
 // The stand-in warehouse. It makes up recorded runs on demand from a seed, so it needs no disk and is repeatable,
-// and it takes as long as the source model says the real warehouse would.
+// and it takes as long as the source model says the real warehouse would. The rows of a query also arrive as they
+// would: nothing at first, then run after run.
 @Singleton
 class SyntheticRunSource @Inject() (
     replaySettings: ReplaySettings,
@@ -31,10 +32,12 @@ class SyntheticRunSource @Inject() (
 
   override def countRuns(hour: HourId): EitherT[Future, ReplayError, Long] =
     EitherT(Future(
-      query(modelledMs = sourceModel.countMs)(Right(SyntheticRunSource.runsIn(
-        hour = hour,
-        replaySettings = replaySettings
-      ).toLong))
+      query(modelledMs = sourceModel.countMs)(_ =>
+        Right(SyntheticRunSource.runsIn(
+          hour = hour,
+          replaySettings = replaySettings
+        ).toLong)
+      )
     ))
 
   override def fetchRuns(hour: HourId, batchSize: Int, sink: RowSink): EitherT[Future, ReplayError, FetchSummary] = {
@@ -66,7 +69,14 @@ class SyntheticRunSource @Inject() (
             for {
               summary <- fetched
               _ <- query(modelledMs = streams => sourceModel.fetchMs(runs = batch.size, activeStreams = streams)) {
-                Right(batch.foreach(runId => deliver(agent = agent, hour = hour, runId = runId, sink = sink)))
+                started =>
+                  val streams = querySlots.active
+                  Right(batch.zipWithIndex.foreach { case (runId, position) =>
+                    pause(sourceModel.stallMs(hour = hour, index = summary.runs + position))
+                    val arrival = sourceModel.arrivalMs(position = position, activeStreams = streams)
+                    pause(started + sourceModel.sleepMs(arrival) - System.currentTimeMillis())
+                    deliver(agent = agent, hour = hour, runId = runId, sink = sink)
+                  })
               }
               _ <- sink.batchDone(batch)
             } yield FetchSummary(runs = summary.runs + batch.size, queries = summary.queries + 1)
@@ -90,13 +100,16 @@ class SyntheticRunSource @Inject() (
     }
   }
 
+  private def pause(millis: Long): Unit = if (millis > 0) Thread.sleep(millis)
+
   // Holds a query slot for as long as the modelled query takes. The time already spent making up rows counts.
-  private def query[A](modelledMs: Int => Double)(body: => Either[ReplayError, A]): Either[ReplayError, A] =
+  // The body gets the time at which the query began, to send its rows at the right moments.
+  private def query[A](modelledMs: Int => Double)(body: Long => Either[ReplayError, A]): Either[ReplayError, A] =
     querySlots.acquire().flatMap { slot =>
       // The slot is given back whatever happens, also when the sleeping query is interrupted.
       try {
         val started = System.currentTimeMillis()
-        val result = Try(body).toEither.left
+        val result = Try(body(started)).toEither.left
           .map[ReplayError](error => ReplayError.Io(s"stand-in warehouse failed: $error"))
           .flatten
         val remaining = sourceModel.sleepMs(modelledMs(querySlots.active)) - (System.currentTimeMillis() - started)

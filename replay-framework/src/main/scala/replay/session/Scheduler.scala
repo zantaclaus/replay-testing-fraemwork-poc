@@ -14,6 +14,7 @@ import replay.logging.Logging
 import replay.model.HourId
 import replay.model.UnitSummary
 import replay.model.Verdict
+import replay.progress.Stage
 import replay.report.HourOutcome
 import replay.store.DataLayout
 import replay.store.Janitor
@@ -35,34 +36,36 @@ class Scheduler @Inject() (
     workerLauncher: WorkerLauncher,
     packReader: PackReader,
     janitor: Janitor,
-    resultsReader: ResultsReader
+    resultsReader: ResultsReader,
+    progressReporter: ProgressReporter
 ) extends Logging {
 
   // Only the sync half: every hour that is not in the store yet is pulled, at most maxConcurrentQueries at once.
   def syncOnly(
       session: String,
       hours: Vector[HourId],
+      expectedRuns: Map[HourId, Long],
       replayOptions: ReplayOptions
   ): Vector[(HourId, Either[String, PackManifest])] = {
     val syncPool = Executors.newFixedThreadPool(replaySettings.maxConcurrentQueries)
     val syncQueue = ExecutionContext.fromExecutor(syncPool)
+    progressReporter.start(
+      session = session,
+      toPull = runsToPull(hours = hours, expectedRuns = expectedRuns),
+      toReplay = Map.empty
+    )
     val pending = hours.map { hour =>
-      sync(hour = hour, session = session, replayOptions = replayOptions)(syncQueue).map { synced =>
-        val result = synced.flatMap { _ =>
-          packReader.manifest(dataLayout.packDirectory(hour)).left.map(_.message)
-        }
-        log.info(
-          result.fold(
-            reason => s"hour ${hour.key} FAILED: $reason",
-            manifest =>
-              f"hour ${hour.key} in the store · ${manifest.runs}%,d runs · ${manifest.packBytes / 1048576.0}%.0f MB (${manifest.compressionRatio}%.1fx)"
-          )
-        )
+      pull(hour = hour, session = session, replayOptions = replayOptions)(syncQueue).map { pulled =>
+        val result = pulled.flatMap(_ => packReader.manifest(dataLayout.packDirectory(hour)).left.map(_.message))
+        result.left.foreach(reason => progressReporter.line(s"hour ${hour.key} FAILED: $reason"))
         hour -> result
       }(syncQueue)
     }
     try Await.result(collect(pending)(syncQueue), Duration.Inf)
-    finally syncPool.shutdown()
+    finally {
+      progressReporter.stop()
+      syncPool.shutdown()
+    }
   }
 
   def run(
@@ -76,32 +79,56 @@ class Scheduler @Inject() (
     val syncQueue = ExecutionContext.fromExecutor(syncPool)
     val replayQueue = ExecutionContext.fromExecutor(replayPool)
     val progress = new Scheduler.Progress(total = hours.size)
+    // A resumed session finds the summaries of finished hours and does not replay them again (R11).
+    val finished = hours.flatMap { hour =>
+      resultsReader.summary(session = session, hour = hour).filter(_.done).map(summary => hour -> summary)
+    }.toMap
+    progressReporter.start(
+      session = session,
+      toPull = runsToPull(hours = hours, expectedRuns = expectedRuns),
+      toReplay = hours.map { hour =>
+        hour -> finished.get(hour).fold(runsToReplay(hour = hour, session = session, expectedRuns = expectedRuns))(
+          _.runs
+        )
+      }.toMap
+    )
+    finished.foreach { case (hour, summary) =>
+      progressReporter.replayed(hour = hour, runs = summary.runs, replayMs = 0L)
+    }
 
     val pending = hours.map { hour =>
-      sync(hour = hour, session = session, replayOptions = replayOptions)(syncQueue)
-        .map {
-          case Right(_) =>
-            replay(hour = hour, session = session, expectedRuns = expectedRuns, replayOptions = replayOptions)
-          case Left(reason) =>
-            HourOutcome(
+      // The line of an hour is printed where the hour ends, and not as one more task that waits for a free worker.
+      pull(hour = hour, session = session, replayOptions = replayOptions)(syncQueue).flatMap {
+        case Right(_) =>
+          Future {
+            val outcome = replay(
               hour = hour,
-              summary = failedSummary(
-                hour = hour,
-                session = session,
-                reason = reason,
-                runs = expectedRuns.getOrElse(hour, 0L)
-              ),
-              manifest = None,
-              fromStore = false
+              session = session,
+              expectedRuns = expectedRuns,
+              finished = finished.get(hour),
+              replayOptions = replayOptions
             )
-        }(replayQueue)
-        .map { outcome =>
-          log.info(progress.line(outcome))
-          outcome
-        }(replayQueue)
+            finish(outcome = outcome, progress = progress)
+          }(replayQueue)
+        case Left(reason) =>
+          progressReporter.replayFailed(hour)
+          val outcome = HourOutcome(
+            hour = hour,
+            summary = failedSummary(
+              hour = hour,
+              session = session,
+              reason = reason,
+              runs = expectedRuns.getOrElse(hour, 0L)
+            ),
+            manifest = None,
+            fromStore = false
+          )
+          Future.successful(finish(outcome = outcome, progress = progress))
+      }(ExecutionContext.parasitic)
     }
     try Await.result(collect(pending)(replayQueue), Duration.Inf)
     finally {
+      progressReporter.stop()
       syncPool.shutdown()
       replayPool.shutdown()
     }
@@ -110,46 +137,71 @@ class Scheduler @Inject() (
   private def collect[A](pending: Vector[Future[A]])(implicit queue: ExecutionContext): Future[Vector[A]] =
     Future.sequence(pending)
 
-  private def sync(
+  // The hours that this session pulls, with the runs that the pre-check counted.
+  private def runsToPull(hours: Vector[HourId], expectedRuns: Map[HourId, Long]): Map[HourId, Long] =
+    hours.filterNot(hour => packReader.exists(dataLayout.packDirectory(hour)))
+      .map(hour => hour -> expectedRuns.getOrElse(hour, 0L)).toMap
+
+  // The runs that the replay of an hour will go through: the list of the middle loop when there is one,
+  // then the pack when it is in the store, and the count of the pre-check for an hour that is still to pull.
+  private def runsToReplay(hour: HourId, session: String, expectedRuns: Map[HourId, Long]): Long = {
+    val wanted = dataLayout.unitDirectory(session = session, hour = hour).resolve(DataLayout.WantedFile)
+    Try(Files.readAllLines(wanted).size.toLong).toOption
+      .orElse(Some(dataLayout.packDirectory(hour)).filter(packReader.exists).flatMap(packReader.manifest(_).toOption)
+        .map(_.runs))
+      .getOrElse(expectedRuns.getOrElse(hour, 0L))
+  }
+
+  // The sync step of an hour, unless its pack is in the store already. The reporter hears how the pull ended.
+  private def pull(
       hour: HourId,
       session: String,
       replayOptions: ReplayOptions
-  )(queue: ExecutionContext): Future[Either[String, Unit]] =
-    if (packReader.exists(dataLayout.packDirectory(hour))) Future.successful(Right(()))
-    else Future(workerLauncher.run(
-      step = Scheduler.SyncStep,
-      hour = hour,
-      session = session,
-      replayOptions = replayOptions
-    ))(queue)
+  )(queue: ExecutionContext): Future[Either[String, Unit]] = {
+    val pack = dataLayout.packDirectory(hour)
+    if (packReader.exists(pack)) Future.successful(Right(()))
+    else
+      Future {
+        val pulled =
+          workerLauncher.run(step = Scheduler.SyncStep, hour = hour, session = session, replayOptions = replayOptions)
+        pulled.flatMap(_ => packReader.manifest(pack).left.map(_.message)).fold(
+          _ => progressReporter.pullFailed(hour),
+          manifest => progressReporter.pulled(hour = hour, manifest = manifest)
+        )
+        pulled
+      }(queue)
+  }
 
   private def replay(
       hour: HourId,
       session: String,
       expectedRuns: Map[HourId, Long],
+      finished: Option[UnitSummary],
       replayOptions: ReplayOptions
   ): HourOutcome = {
     val pack = dataLayout.packDirectory(hour)
     val manifest = packReader.manifest(pack).toOption
     janitor.markUsed(pack)
-    // A resumed session finds the summaries of finished hours and does not replay them again (R11).
-    val finished = resultsReader.summary(session = session, hour = hour).filter(_.done)
     val summary = finished.getOrElse {
-      workerLauncher
+      val replayed = workerLauncher
         .run(step = Scheduler.ReplayStep, hour = hour, session = session, replayOptions = replayOptions)
         .flatMap(_ =>
           resultsReader.summary(session = session, hour = hour).toRight("the replay worker wrote no summary")
         )
-        .fold(
-          reason =>
-            failedSummary(
-              hour = hour,
-              session = session,
-              reason = reason,
-              runs = manifest.fold(expectedRuns.getOrElse(hour, 0L))(_.runs)
-            ),
-          identity
-        )
+      replayed.fold(
+        _ => progressReporter.replayFailed(hour),
+        ended => progressReporter.replayed(hour = hour, runs = ended.runs, replayMs = math.max(1L, ended.replayMs))
+      )
+      replayed.fold(
+        reason =>
+          failedSummary(
+            hour = hour,
+            session = session,
+            reason = reason,
+            runs = manifest.fold(expectedRuns.getOrElse(hour, 0L))(_.runs)
+          ),
+        identity
+      )
     }
     // R15: without a store, the pack is deleted as soon as its replay ended, whatever the outcome.
     if (replaySettings.retainPacks) () else PackWriter.deleteTree(pack)
@@ -159,6 +211,12 @@ class Scheduler @Inject() (
       manifest = manifest,
       fromStore = resultsReader.fromStore(session = session, hour = hour)
     )
+  }
+
+  // Counting the hour and printing its line is one step, so the lines come in the order of their numbers.
+  private def finish(outcome: HourOutcome, progress: Scheduler.Progress): HourOutcome = progress.synchronized {
+    progressReporter.line(progress.line(outcome))
+    outcome
   }
 
   // A failed hour leaves its summary on disk too, so that the reports can be written again later with the hour in
@@ -175,8 +233,8 @@ class Scheduler @Inject() (
 }
 
 object Scheduler {
-  val SyncStep = "sync"
-  val ReplayStep = "replay"
+  val SyncStep: String = Stage.Pull.step
+  val ReplayStep: String = Stage.Replay.step
 
   private final class Progress(total: Int) {
     private val done = new AtomicInteger(0)

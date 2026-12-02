@@ -3,11 +3,13 @@ package replay.session
 import io.circe.jawn.decode
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyString
+import org.mockito.ArgumentMatchers.same
 import org.mockito.Mockito
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doReturn
@@ -16,6 +18,7 @@ import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.stubbing.Answer
+import org.scalatest.concurrent.Eventually
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import replay.TestSettings
@@ -29,8 +32,12 @@ import replay.store.DataLayout
 import replay.store.Janitor
 import replay.store.PackManifest
 import replay.store.PackReader
+import scala.concurrent.Await
+import scala.concurrent.ExecutionContext
+import scala.concurrent.Future
+import scala.concurrent.duration.DurationInt
 
-class SchedulerSpec extends AnyWordSpec with Matchers {
+class SchedulerSpec extends AnyWordSpec with Matchers with Eventually {
 
   private val Session = "20261128-101500-00ff"
   private val Limit = 2
@@ -60,13 +67,15 @@ class SchedulerSpec extends AnyWordSpec with Matchers {
     val packReader = mock(classOf[PackReader])
     val janitor = mock(classOf[Janitor])
     val resultsReader = mock(classOf[ResultsReader])
+    val progressReporter = mock(classOf[ProgressReporter])
     val scheduler = new Scheduler(
       replaySettings = settings,
       dataLayout = layout,
       workerLauncher = workerLauncher,
       packReader = packReader,
       janitor = janitor,
-      resultsReader = resultsReader
+      resultsReader = resultsReader,
+      progressReporter = progressReporter
     )
 
     def pack(hour: HourId): Path = layout.packDirectory(hour)
@@ -144,6 +153,8 @@ class SchedulerSpec extends AnyWordSpec with Matchers {
     peakHeapMb = 300
   )
 
+  private val Shares = "expected difference 0.00% · mismatch 0.00%"
+
   "Scheduler" should {
     "pull the hours that are not in the store, and say what the store has of every hour" in {
       val fixture = new Fixture(retain = "window")
@@ -159,6 +170,7 @@ class SchedulerSpec extends AnyWordSpec with Matchers {
       fixture.scheduler.syncOnly(
         session = Session,
         hours = Vector(first, second, third, fourth),
+        expectedRuns = Map(second -> 90L, third -> 100L),
         replayOptions = options
       ) shouldBe Vector(
         first -> Right(manifest(hour = first, runs = 80)),
@@ -170,6 +182,40 @@ class SchedulerSpec extends AnyWordSpec with Matchers {
       Vector(first, second, third, fourth).foreach(hour =>
         fixture.verifyNoWorker(step = Scheduler.ReplayStep, hour = hour)
       )
+    }
+
+    "tell the reporter which hours it pulls, how each pull ended, and print a failed pull" in {
+      val fixture = new Fixture(retain = "window")
+      val syncFailed = "the sync worker exited with code 1, see sync.log"
+      fixture.inStore(first)
+      fixture.manifestIs(hour = first, manifest = Right(manifest(hour = first, runs = 80)))
+      fixture.workerEnds(step = Scheduler.SyncStep, hour = second, outcome = Right(()))
+      fixture.manifestIs(hour = second, manifest = Right(manifest(hour = second, runs = 90)))
+      fixture.workerEnds(step = Scheduler.SyncStep, hour = third, outcome = Left(syncFailed))
+      fixture.workerEnds(step = Scheduler.SyncStep, hour = fourth, outcome = Right(()))
+      fixture.manifestIs(hour = fourth, manifest = Left(ReplayError.Io("bad pack 13: schema version 9")))
+
+      fixture.scheduler.syncOnly(
+        session = Session,
+        hours = Vector(first, second, third, fourth),
+        expectedRuns = Map(second -> 90L, third -> 100L),
+        replayOptions = options
+      )
+
+      // The hour that was in the store is not pulled, and an hour that the pre-check did not count has 0 runs.
+      val reported = Mockito.inOrder(fixture.progressReporter)
+      reported.verify(fixture.progressReporter).start(
+        session = Session,
+        toPull = Map(second -> 90L, third -> 100L, fourth -> 0L),
+        toReplay = Map.empty
+      )
+      reported.verify(fixture.progressReporter).stop()
+      verify(fixture.progressReporter).pulled(hour = second, manifest = manifest(hour = second, runs = 90))
+      verify(fixture.progressReporter).pullFailed(third)
+      verify(fixture.progressReporter).pullFailed(fourth)
+      verify(fixture.progressReporter).line(s"hour 2026112812 FAILED: $syncFailed")
+      verify(fixture.progressReporter).line("hour 2026112813 FAILED: bad pack 13: schema version 9")
+      verify(fixture.progressReporter, never()).pulled(hour = same(first), manifest = any(classOf[PackManifest]))
     }
 
     "never run more syncs at once than the warehouse allows" in {
@@ -186,6 +232,7 @@ class SchedulerSpec extends AnyWordSpec with Matchers {
       fixture.scheduler.syncOnly(
         session = Session,
         hours = Vector(first, second, third, fourth),
+        expectedRuns = Map.empty,
         replayOptions = options
       ).map(_._1) shouldBe Vector(first, second, third, fourth)
       crowd.peak.get() shouldBe Limit
@@ -217,6 +264,102 @@ class SchedulerSpec extends AnyWordSpec with Matchers {
       }
       val used = fixture.pack(first)
       verify(fixture.janitor).markUsed(used)
+    }
+
+    "tell the reporter what it pulls and replays, how each step ended, and print the line of the hour" in {
+      val fixture = new Fixture(retain = "window")
+      fixture.workerEnds(step = Scheduler.SyncStep, hour = first, outcome = Right(()))
+      fixture.manifestIs(hour = first, manifest = Right(manifest(hour = first, runs = 80)))
+      fixture.workerEnds(step = Scheduler.ReplayStep, hour = first, outcome = Right(()))
+      fixture.summaryIs(hour = first, before = None, afterwards = Some(summary(hour = first, done = true)))
+
+      fixture.scheduler.run(
+        session = Session,
+        hours = Vector(first),
+        expectedRuns = Map(first -> 75L),
+        replayOptions = options
+      )
+
+      val reported = Mockito.inOrder(fixture.progressReporter)
+      reported.verify(fixture.progressReporter).start(
+        session = Session,
+        toPull = Map(first -> 75L),
+        toReplay = Map(first -> 75L)
+      )
+      reported.verify(fixture.progressReporter).pulled(hour = first, manifest = manifest(hour = first, runs = 80))
+      reported.verify(fixture.progressReporter).replayed(hour = first, runs = 80L, replayMs = 3000L)
+      reported.verify(fixture.progressReporter).line(
+        s"hour 2026112810 done (1/1) · 80 runs · match 100.00% · $Shares · couldn't replay 0.00%"
+      )
+      reported.verify(fixture.progressReporter).stop()
+    }
+
+    "expect of a replay the runs of the pack, or the runs that the session listed for the hour" in {
+      val fixture = new Fixture(retain = "window")
+      Vector(first, second).foreach { hour =>
+        fixture.inStore(hour)
+        fixture.manifestIs(hour = hour, manifest = Right(manifest(hour = hour, runs = 80)))
+        fixture.workerEnds(step = Scheduler.ReplayStep, hour = hour, outcome = Right(()))
+        fixture.summaryIs(hour = hour, before = None, afterwards = Some(summary(hour = hour, done = true)))
+      }
+      val listed = fixture.layout.unitDirectory(session = Session, hour = second)
+      Files.createDirectories(listed)
+      Files.writeString(listed.resolve(DataLayout.WantedFile), "r-2026112811-000003\nr-2026112811-000017\n")
+
+      fixture.scheduler.run(
+        session = Session,
+        hours = Vector(first, second),
+        expectedRuns = Map.empty,
+        replayOptions = options
+      )
+
+      verify(fixture.progressReporter).start(
+        session = Session,
+        toPull = Map.empty,
+        toReplay = Map(first -> 80L, second -> 2L)
+      )
+    }
+
+    "print the line of an hour when the hour ends, also while every replay worker is busy" in {
+      val fixture = new Fixture(retain = "window")
+      val syncFailed = "the sync worker exited with code 12, see sync.log"
+      val release = new CountDownLatch(1)
+      val busy: Answer[Either[String, Unit]] = _ => {
+        release.await(10, TimeUnit.SECONDS)
+        Right(())
+      }
+      Vector(first, second).foreach { hour =>
+        fixture.inStore(hour)
+        fixture.manifestIs(hour = hour, manifest = Right(manifest(hour = hour, runs = 80)))
+        doAnswer(busy).when(fixture.workerLauncher).run(
+          step = Scheduler.ReplayStep,
+          hour = hour,
+          session = Session,
+          replayOptions = options
+        )
+        fixture.summaryIs(hour = hour, before = None, afterwards = Some(summary(hour = hour, done = true)))
+      }
+      fixture.workerEnds(step = Scheduler.SyncStep, hour = third, outcome = Left(syncFailed))
+      fixture.summaryIs(hour = third, before = None, afterwards = None)
+
+      val running = Future(
+        fixture.scheduler.run(
+          session = Session,
+          hours = Vector(first, second, third),
+          expectedRuns = Map(third -> 50L),
+          replayOptions = options
+        )
+      )(ExecutionContext.global)
+
+      // Both replay workers are still busy here. Only afterwards may they end.
+      // Each look is short: a Mockito timeout would hold the lock of the reporter, and the scheduler would wait for it.
+      try eventually(timeout(5.seconds), interval(20.millis)) {
+          verify(fixture.progressReporter).line(
+            s"hour 2026112812 done (1/3) · 50 runs · match 0.00% · $Shares · couldn't replay 100.00% · FAILED: $syncFailed"
+          )
+        }
+      finally release.countDown()
+      Await.result(running, 20.seconds).map(_.hour) shouldBe Vector(first, second, third)
     }
 
     "replay an hour that is in the store without a sync" in {
@@ -274,12 +417,22 @@ class SchedulerSpec extends AnyWordSpec with Matchers {
         )
       }
       fixture.verifyNoWorker(step = Scheduler.ReplayStep, hour = first)
+      // The finished hour counts as replayed from the start, with no time of a worker of this session.
+      val reported = Mockito.inOrder(fixture.progressReporter)
+      reported.verify(fixture.progressReporter).start(
+        session = Session,
+        toPull = Map.empty,
+        toReplay = Map(first -> 80L, second -> 80L)
+      )
+      reported.verify(fixture.progressReporter).replayed(hour = first, runs = 80L, replayMs = 0L)
+      reported.verify(fixture.progressReporter).replayed(hour = second, runs = 80L, replayMs = 3000L)
     }
 
     "count every expected run of an hour as failed when its sync fails, and not replay it" in {
       val fixture = new Fixture(retain = "window")
       val syncFailed = "the sync worker exited with code 12, see sync.log"
       fixture.workerEnds(step = Scheduler.SyncStep, hour = first, outcome = Left(syncFailed))
+      fixture.summaryIs(hour = first, before = None, afterwards = None)
 
       fixture.scheduler.run(
         session = Session,
@@ -296,6 +449,8 @@ class SchedulerSpec extends AnyWordSpec with Matchers {
       )
       fixture.verifyNoWorker(step = Scheduler.ReplayStep, hour = first)
       verifyNoInteractions(fixture.janitor)
+      verify(fixture.progressReporter).pullFailed(first)
+      verify(fixture.progressReporter).replayFailed(first)
     }
 
     "fail only the hour whose replay worker fails, with the runs of its pack" in {
@@ -328,12 +483,15 @@ class SchedulerSpec extends AnyWordSpec with Matchers {
           fromStore = true
         )
       )
+      verify(fixture.progressReporter).replayFailed(first)
+      verify(fixture.progressReporter).replayed(hour = second, runs = 80L, replayMs = 3000L)
     }
 
     "leave the summary of a failed hour on disk, so that the reports can be written again with the hour in them" in {
       val fixture = new Fixture(retain = "window")
       val reason = "the sync worker exited with code 1, see sync.log"
       fixture.workerEnds(step = Scheduler.SyncStep, hour = first, outcome = Left(reason))
+      fixture.summaryIs(hour = first, before = None, afterwards = None)
 
       fixture.scheduler.run(
         session = Session,

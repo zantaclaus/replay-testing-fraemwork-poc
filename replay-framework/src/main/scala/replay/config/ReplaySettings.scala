@@ -17,7 +17,10 @@ final case class SourceModelSettings(
     contention: Vector[Double],
     drift: Double,
     timeScale: Double,
-    maxConcurrentQueries: Int
+    maxConcurrentQueries: Int,
+    stallHour: String,
+    stallAfterRuns: Int,
+    stallSeconds: Int
 )
 
 final case class MockSettings(
@@ -26,6 +29,21 @@ final case class MockSettings(
     payloadKb: Int,
     sourceModel: SourceModelSettings
 )
+
+// R16: how often progress is written and printed, and when an hour counts as slow or stalled.
+final case class ProgressSettings(
+    intervalSeconds: Int,
+    workerIntervalMs: Long,
+    stalledAfterSeconds: Int,
+    slowBelow: Double
+) {
+  // With the progress lines turned off (0), the files are still read, to find a stalled hour.
+  def readIntervalSeconds: Int = if (intervalSeconds > 0) intervalSeconds else ProgressSettings.ReadSecondsWithoutLines
+}
+
+object ProgressSettings {
+  private val ReadSecondsWithoutLines = 30
+}
 
 final case class WarehouseSettings(
     url: String,
@@ -60,6 +78,7 @@ final case class ReplaySettings(
     workerHeapIntervalMs: Long,
     cleanupSessionDays: Long,
     cleanupPackDays: Long,
+    progress: ProgressSettings,
     warehouse: WarehouseSettings,
     mock: MockSettings
 )
@@ -107,6 +126,12 @@ object ReplaySettings {
       workerHeapIntervalMs = config.getLong("resources.workerHeapIntervalMs"),
       cleanupSessionDays = config.getLong("cleanup.sessionDays"),
       cleanupPackDays = config.getLong("cleanup.packDays"),
+      progress = ProgressSettings(
+        intervalSeconds = config.getInt("progress.intervalSeconds"),
+        workerIntervalMs = config.getLong("progress.workerIntervalMs"),
+        stalledAfterSeconds = config.getInt("progress.stalledAfterSeconds"),
+        slowBelow = config.getDouble("progress.slowBelow")
+      ),
       warehouse = WarehouseSettings(
         url = config.getString("warehouse.url"),
         taskTable = config.getString("warehouse.taskTable"),
@@ -125,7 +150,10 @@ object ReplaySettings {
           contention = model.getDoubleList("contention").asScala.map(_.doubleValue).toVector,
           drift = model.getDouble("drift"),
           timeScale = model.getDouble("timeScale"),
-          maxConcurrentQueries = model.getInt("maxConcurrentQueries")
+          maxConcurrentQueries = model.getInt("maxConcurrentQueries"),
+          stallHour = model.getString("stallHour"),
+          stallAfterRuns = model.getInt("stallAfterRuns"),
+          stallSeconds = model.getInt("stallSeconds")
         )
       )
     )
@@ -166,6 +194,13 @@ object ReplaySettings {
       ),
       Some("replay.report.maxRunIdsPerGroup and replay.compare.maxDifferencesPerRun must be at least 1").filter(_ =>
         settings.maxRunIdsPerGroup < 1 || settings.maxDifferencesPerRun < 1
+      ),
+      Some("replay.progress.intervalSeconds must be at least 0").filter(_ => settings.progress.intervalSeconds < 0),
+      Some("replay.progress.workerIntervalMs and replay.progress.stalledAfterSeconds must be at least 1").filter(_ =>
+        settings.progress.workerIntervalMs < 1 || settings.progress.stalledAfterSeconds < 1
+      ),
+      Some("replay.progress.slowBelow must be between 0 and 1").filter(_ =>
+        settings.progress.slowBelow < 0 || settings.progress.slowBelow > 1
       )
     ).flatten
     if (problems.isEmpty) Right(settings) else Left(ReplayError.Setup(problems.mkString("; ")))

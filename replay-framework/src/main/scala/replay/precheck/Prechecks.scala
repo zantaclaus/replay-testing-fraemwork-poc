@@ -8,12 +8,15 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import replay.compare.DifferenceRenderer
 import replay.compare.RuleEngine
 import replay.config.ReplaySettings
 import replay.coverage.CoverageAgent
+import replay.logging.Logging
 import replay.model.HourId
 import replay.model.ReplayError
+import replay.progress.ProgressLines
 import replay.replayer.ProductionWiring
 import replay.repository.WarehouseConnector
 import replay.source.RunSource
@@ -46,8 +49,10 @@ class Prechecks @Inject() (
     warehouseConnector: WarehouseConnector,
     coverageAgent: CoverageAgent,
     janitor: Janitor,
-    gitWorkTrees: GitWorkTrees
-)(implicit executionContext: ExecutionContext) {
+    gitWorkTrees: GitWorkTrees,
+    progressLines: ProgressLines
+)(implicit executionContext: ExecutionContext)
+    extends Logging {
 
   // Until real packs exist to measure: one recorded run is about 270 KB raw, and JSON compresses about 5x.
   private val AssumedPackBytesPerRun = 54L * 1024
@@ -171,7 +176,8 @@ class Prechecks @Inject() (
     }
 
   // Counting is warehouse work too, so it never runs more queries at once than the cap (N2).
-  private def countRuns(hours: Vector[HourId]): EitherT[Future, ReplayError, Map[HourId, Long]] =
+  private def countRuns(hours: Vector[HourId]): EitherT[Future, ReplayError, Map[HourId, Long]] = {
+    val lastLineAt = new AtomicLong(System.currentTimeMillis())
     hours.grouped(replaySettings.maxConcurrentQueries).foldLeft(
       EitherT.rightT[Future, ReplayError](Map.empty[HourId, Long])
     ) {
@@ -179,12 +185,26 @@ class Prechecks @Inject() (
         counted.flatMap { known =>
           EitherT(Future.traverse(group)(hour => runSource.countRuns(hour).map(runs => hour -> runs).value).map {
             results =>
-              results.collectFirst { case Left(error) => error }.toLeft(known ++ results.collect { case Right(pair) =>
-                pair
-              })
+              results.collectFirst { case Left(error) => error }.toLeft {
+                val counts = known ++ results.collect { case Right(pair) => pair }
+                reportCounting(counts = counts, hours = hours.size, lastLineAt = lastLineAt)
+                counts
+              }
           })
         }
     }
+  }
+
+  // R16: a long window takes minutes to count, so the count reports like the pull does. The last group gets no
+  // line: the result of the pre-checks follows at once.
+  private def reportCounting(counts: Map[HourId, Long], hours: Int, lastLineAt: AtomicLong): Unit = {
+    val intervalMs = replaySettings.progress.intervalSeconds * 1000L
+    val now = System.currentTimeMillis()
+    if (intervalMs > 0 && counts.size < hours && now - lastLineAt.get >= intervalMs) {
+      lastLineAt.set(now)
+      log.info(progressLines.counting(hoursCounted = counts.size, hoursTotal = hours, runs = counts.values.sum))
+    }
+  }
 
   // Packs that already exist tell the real size of a run. Without any, an assumption is used.
   private def packBytesPerRun: Long = {
