@@ -1,6 +1,7 @@
 package replay.mock
 
 import java.util.SplittableRandom
+import scala.annotation.tailrec
 
 // Filler that gives a synthetic state the size and the look of a real one (average 54 KB, P99 221 KB, max 2.5 MB).
 object Ballast {
@@ -63,12 +64,12 @@ object Ballast {
 
   // A JSON array of about `bytes` bytes.
   def jsonArray(random: SplittableRandom, bytes: Int): String = {
-    val text = new java.lang.StringBuilder(bytes + 256)
-    text.append('[')
-    while (text.length < bytes) {
-      if (text.length > 1) text.append(',')
-      text.append(pool(random.nextInt(PoolSize)))
-    }
-    text.append(']').toString
+    @tailrec
+    def fill(text: StringBuilder): StringBuilder =
+      if (text.length < bytes) {
+        if (text.length > 1) text += ','
+        fill(text ++= pool(random.nextInt(PoolSize)))
+      } else text
+    (fill(new StringBuilder(bytes + 256) += '[') += ']').result()
   }
 }

@@ -14,7 +14,9 @@ import java.time.Instant
 import replay.adapter.ReplayAdapter
 import replay.model.HourId
 import replay.model.ReplayError
+import scala.jdk.CollectionConverters.IteratorHasAsScala
 import scala.util.Try
+import scala.util.Using
 
 final case class SyncStats(
     rawBytes: Long,
@@ -107,9 +109,7 @@ object PackWriter {
   private val ReplacedSuffix = ".replaced"
 
   def deleteTree(root: Path): Unit =
-    if (Files.exists(root)) {
-      val walk = Files.walk(root)
-      try walk.sorted(java.util.Comparator.reverseOrder[Path]()).forEach(path => Files.deleteIfExists(path): Unit)
-      finally walk.close()
-    }
+    if (Files.exists(root))
+      // Deepest paths first, so that a folder is empty when its turn comes.
+      Using.resource(Files.walk(root))(_.iterator().asScala.toVector).reverseIterator.foreach(Files.deleteIfExists(_))
 }

@@ -14,7 +14,8 @@ final class ReplayLogger private (underlying: Logger) {
   def error(message: String, values: Any*): Unit = write(level = Level.ERROR, message = message, values = values)
 
   private def write(level: Level, message: String, values: Seq[Any]): Unit =
-    if (values.exists(_.isInstanceOf[NoPrint[_]])) underlying.log(Level.WARNING, ReplayLogger.Refused)
+    if (values.exists { case _: NoPrint[_] => true; case _ => false })
+      underlying.log(Level.WARNING, ReplayLogger.Refused)
     else underlying.log(level, (message +: values.map(_.toString)).mkString(" "))
 }
 

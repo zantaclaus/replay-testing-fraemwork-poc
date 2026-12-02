@@ -198,7 +198,9 @@ class Prechecks @Inject() (
     }.getOrElse(Vector.empty)
 
   private def freeBytes: Long = {
-    val existing = Iterator.iterate(replaySettings.dataRoot)(_.getParent).takeWhile(_ != null).find(Files.exists(_))
+    // The data root and the folders above it, nearest first. The root of the file system has no parent.
+    val upwards = Iterator.unfold(Option(replaySettings.dataRoot))(_.map(folder => folder -> Option(folder.getParent)))
+    val existing = upwards.find(Files.exists(_))
     existing.fold(0L)(directory => Files.getFileStore(directory).getUsableSpace)
   }
 
