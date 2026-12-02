@@ -491,11 +491,13 @@ The same with one hour that sends nothing for 200 seconds after its first 10,000
 ./gradlew :sample-agent:replay -Preplay.agent=sample -Preplay.from=2026112712 -Preplay.to=2026112720 -Preplay.mock.sourceModel.timeScale=1 -Preplay.mock.sourceModel.stallHour=2026112716 -Preplay.mock.sourceModel.stallAfterRuns=10000 -Preplay.mock.sourceModel.stallSeconds=200
 ```
 
-A short try of about 3 minutes, with small hours and small batches:
+A short try of about 4 minutes, with small hours and small batches. One hour is held for 170 seconds, so the warning comes too. This is the run under "`replaySync`" in section 7.6:
 
 ```bash
-./gradlew :sample-agent:replaySync -Preplay.agent=sample -Preplay.from=2026112712 -Preplay.to=2026112718 -Preplay.mock.runsPerHour=3000 -Preplay.mock.payloadKb=20 -Preplay.batchSize=500 -Preplay.mock.sourceModel.timeScale=1
+./gradlew :sample-agent:replaySync -Preplay.agent=sample -Preplay.from=2026112712 -Preplay.to=2026112718 -Preplay.mock.runsPerHour=3000 -Preplay.mock.payloadKb=20 -Preplay.batchSize=500 -Preplay.mock.sourceModel.timeScale=1 -Preplay.mock.sourceModel.stallHour=2026112714 -Preplay.mock.sourceModel.stallAfterRuns=1000 -Preplay.mock.sourceModel.stallSeconds=170
 ```
+
+A second run of the same command finds the hours in the store and pulls nothing. To pull again, give every try a data root of its own with `-Preplay.dataRoot=<a folder outside the repository>`, or delete the packs with `replayClean`.
 
 | To see | Add |
 |---|---|
