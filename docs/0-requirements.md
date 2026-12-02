@@ -69,6 +69,14 @@ Three words are used in one meaning only, here and in all other documents:
 13. **R13 Resource evidence:** record heap, process memory and disk use over time and show them in the report, so a later change can be compared on cost as well as speed.
 14. **R14 Pre-checks:** before pulling any data, check that every requested hour has data and that there is enough free disk.
 15. **R15 Cleanup:** raw data is deleted as soon as it is no longer needed, whatever the outcome, and on interrupt. Old results are cleaned after 7 days or on request.
+16. **R16 Live progress:** while a session pulls or replays, the console shows that it moves, how far it is, and when something is wrong.
+    - **How often:** progress lines at least every 30 seconds while an hour is pulled or replayed, and the first ones within 10 seconds. The interval is one setting. The pre-check reports in the same way while it counts.
+    - **The pull:** hours pulled of the hours to pull, runs pulled of the runs that the pre-check counted, bytes received, the speed in runs and in MB per second, an estimate of the time left, and each hour in flight with its share.
+    - **The replay:** when no pull is left, the same for the replay: hours and runs replayed of the total, the speed, and an estimate of the time left.
+    - **Slow and stalled:** an hour that runs at under half the usual speed is marked slow. An hour with no new data for longer than a limit (default 2 minutes) is reported as stalled, with the time it has been silent. The tool reports it and does not stop it. The limit is a setting.
+    - **Whole lines:** every update is a complete line. Nothing is drawn again in place, so the output reads the same in a terminal, under Gradle and in a file.
+    - **Counts only:** a progress line holds counts, sizes, times, speeds, hour keys and fixed words. Never a payload, a run id, or a text that comes from recorded data or from an error of the warehouse (S2).
+    - **No extra load:** the progress is made from the rows that the pull receives anyway and from the counts of the pre-check. It adds no warehouse query (N2).
 
 ### 2.2 Non-functional
 
@@ -290,7 +298,7 @@ Where the code does not follow a rule yet: [4-code-design.md, section 4.10](4-co
 
 1. **A design:**
    - the architecture, with stages, process model, data flow, storage and parallelism: [2-architecture.md](2-architecture.md)
-   - how each requirement R1-R15, N1-N7 and S1-S5 is met: [2-architecture.md, section 2.16](2-architecture.md#216-how-each-requirement-is-met)
+   - how each requirement R1-R16, N1-N7 and S1-S5 is met: [2-architecture.md, section 2.16](2-architecture.md#216-how-each-requirement-is-met)
    - the main choices, each with 2 to 4 options considered, pros and cons, and the decision: [3-decisions.md](3-decisions.md)
 2. **The code:** the framework module, the sample agent module, and the Gradle tasks, built by `./gradlew build` and formatted by `./gradlew spotlessApply`.
 3. **Specs:** a spec for every class, and an end-to-end spec that replays a synthetic hour and checks the report.

@@ -64,11 +64,22 @@ replay      session 20261128-0915-a3f1 · agent sample · 2026-11-14 00:00 to 20
 pre-checks  zone OK · data root OK · login OK · 336 of 336 hours have data
             disk: store grows by about 180 GB (cap 200 GB) · free 610 GB · OK
 store       41 hours already local · 295 hours to pull (about 5.2M runs, about 6 h at 4 queries)
-progress    sync 87/295 · replay 120/336 · 2.1M runs · match 97.9% · expected 1.4% · mismatch 0.6% · couldn't 0.1%
+pulling     86 of 295 hours · 1,547,040 of 5,204,300 runs (29%) · 354.2 GB of rows · 232 runs/s · 53 MB/s · about 4 h 23 min left
+in flight   2026111715 79% · 2026111716 56% · 2026111717 34% · 2026111718 0%
+hour 2026111715 pulled (87/295) · 17,640 runs · 4.01 GB of rows into 0.73 GB (5.5x) · 5m 06s
+hour 2026111712 done (120/336) · 2,116,800 runs · match 97.9% · expected difference 1.4% · mismatch 0.6% · couldn't replay 0.1%
 ...
 report      <agent module>/build/reports/replay/20261128-0915-a3f1/report.html
 coverage    NOT COVERED: 37 lines never run, 12 partly run (14 days, error share 0.08%)
 ```
+
+While the session runs, the console shows that it moves (R16):
+
+- **Two lines every 30 seconds.** `pulling` gives the totals of the pull: hours, runs, bytes, speed and an estimate of the time left. `in flight` gives every hour that is pulled right now, with its share. When no pull is left, the first line is `replaying`.
+- **One line when an hour is pulled,** and one when it is replayed.
+- **A warning when an hour sends nothing for 2 minutes.** See [section 1.5](#15-when-things-go-wrong).
+
+Every line is explained in [7-live-progress.md, section 7.6](7-live-progress.md#76-what-the-console-shows).
 
 What the tool does, in order:
 
@@ -165,6 +176,7 @@ moved        12 runs   Mismatch (group A) -> Mismatch (group B)
 | Laptop sleeps, Ctrl-C, crash | The session stops. Half-written data is deleted (R15). | `./gradlew replay -Preplay.resume=latest` redoes only unfinished hours (R11). |
 | Code changed since the session started | Resume is refused, with both fingerprints. | Start a new session. It is cheap, because the store is already local. |
 | One hour is bad (out of memory, corrupt pack) | That hour is marked failed with a reason. All other hours finish (R12). | `-Preplay.rerun=2026112721` repeats that one hour. |
+| A pull sends nothing for 2 minutes | A warning names the hour and says how long it has been silent. Its entry on the `in flight` line reads `STALLED`, with the time. The other hours go on, and the tool keeps waiting (R16). | Wait: the hour may move again, or the driver ends its query after 10 minutes and the hour fails alone. Or press Ctrl-C and resume. `-Preplay.rerun=<hour>` pulls one hour again. |
 | An hour has no data in the warehouse | Pre-check fails before any pull and lists the hours (R14). | Shorten or shift the window. |
 | Not enough disk | Pre-check fails and says how many days fit. | Fewer days, a larger cap, or `-Preplay.retain=none`. |
 | The new path calls something that was not recorded | The run is a Mismatch that names the call (R3). | Fix the new path, or it is a real behaviour change. |

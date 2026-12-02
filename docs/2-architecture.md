@@ -57,7 +57,7 @@ Sync and replay overlap in time: an hour is replayed as soon as its pack is read
 ./gradlew replay ...            Gradle task: configuration only, passes -Preplay.* through
       |
       v
- Scheduler JVM (1)              pre-checks, session state, two queues, resource sampler, merge, report
+ Scheduler JVM (1)              pre-checks, session state, two queues, resource sampler, progress lines, merge, report
       |
       +-- sync worker JVM       one per hour being pulled      at most `warehouse.maxConcurrentQueries` (4)
       +-- sync worker JVM       each has exactly one warehouse connection and runs its queries one by one
@@ -67,7 +67,8 @@ Sync and replay overlap in time: an hour is replayed as soon as its pack is read
 ```
 
 - **One child JVM per unit step.** A worker that runs out of memory or meets a corrupt file exits alone. The scheduler marks that hour failed and continues (R12).
-- **The scheduler only reads `unit.json` and the exit code** of each worker. Workers never talk to each other.
+- **The scheduler only reads files and the exit code** of each worker: `unit.json` when the worker has ended, and its progress file while it runs. Workers never talk to each other.
+- **Progress goes through a file (R16).** A worker writes a few counts to its progress file every 2 s. The scheduler reads the files of the running workers on a timer and prints the progress lines. The design, with the options that were considered, is [7-live-progress.md](7-live-progress.md).
 - **Every JVM has a fixed heap of at most 1 GB** (N3). Heap dumps are switched off and refused (S4).
 - **Workers replay runs one at a time.** Fakes then always know which recorded run is current, with no thread tricks. Parallelism comes from several worker JVMs.
 
@@ -90,6 +91,7 @@ Reports live next to the code, under the **report root**. Default: `build/report
           results.jsonl.gz              one line per recorded run: verdict, reason, differences
           coverage.exec                 JaCoCo data of this worker
           sync-heap.csv, replay-heap.csv the heap of each worker JVM, every 2 s
+          sync-progress.json, replay-progress.json   counts of each worker JVM, replaced every 2 s (R16)
           unit.json                     written last: status, counts, timings, peak heap
           sync.log, replay.log          the output of the two worker JVMs of this hour
       resources.csv                     heap, process memory and disk over time
@@ -289,6 +291,10 @@ Store size is `raw bytes / compression ratio`:
 | Data root (S1) | `replay.dataRoot` | `-Preplay.dataRoot` | `~/replay-data` |
 | Report root (S1) | `replay.report.root` | `-Preplay.reportRoot` | `build/reports/replay` in the agent's module |
 | Source folders for the coverage view | `replay.coverage.sourceRoots` | `-Preplay.sourceRoots` | `src/main/scala,src/main/java` in the agent's module |
+| Seconds between progress lines (R16) | `replay.progress.intervalSeconds` | `-Preplay.progressSeconds` | 30. 0 prints only the lines for changes |
+| How often a worker writes its progress file | `replay.progress.workerIntervalMs` | none | 2000 |
+| Silence after which an hour is stalled (R16) | `replay.progress.stalledAfterSeconds` | `-Preplay.stalledAfterSeconds` | 120 |
+| Share of the usual speed under which an hour is slow | `replay.progress.slowBelow` | none | 0.5 |
 
 The N2 cap is enforced in one place: the scheduler starts at most that many sync workers, and each worker has exactly one connection.
 
@@ -383,6 +389,7 @@ The requirements themselves are in [0-requirements.md](0-requirements.md).
 | R13 | Resource evidence | The scheduler samples its heap, the summed RSS of all JVMs and disk use every 5 s. Workers sample their heap every 2 s. Shown as inline SVG charts. |
 | R14 | Pre-checks | Before any pull: every hour has data, free disk covers the projected store growth plus staging plus 20%. |
 | R15 | Cleanup | No raw rows on disk. Staging removed on every outcome and on interrupt. 7-day sweep. `replayClean`. |
+| R16 | Live progress | A progress file per worker, read by the scheduler on a timer. Two lines every 30 s, a line when an hour is pulled, a warning when an hour sends nothing for 2 minutes (2.4, [7-live-progress.md](7-live-progress.md)). |
 | N1 | Speed | Pull once, larger batches, more replay workers, replay while syncing (2.9). |
 | N2 | Warehouse load | One setting, enforced by the scheduler (2.11). |
 | N3 | Memory | Fixed 1 GB heap per JVM, streaming everywhere (2.10). |

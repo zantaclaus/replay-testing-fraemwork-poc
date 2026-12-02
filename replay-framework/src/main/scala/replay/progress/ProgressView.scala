@@ -3,7 +3,117 @@ package replay.progress
 import com.google.inject.Inject
 import com.google.inject.Singleton
 import replay.config.ReplaySettings
+import replay.model.HourId
 import replay.model.UnitProgress
+
+// One hour whose worker runs right now, with the file that the worker wrote last. No file yet is None.
+final case class HourReading(
+    hour: HourId,
+    startedAtMs: Long,
+    expectedRuns: Long,
+    progress: Option[UnitProgress]
+)
+
+// One hour whose step ended well. workMs is 0 when no worker of this session did the work: a resumed session
+// finds such hours finished. They count as done, and they are left out of every speed.
+final case class HourDone(
+    hour: HourId,
+    runs: Long,
+    bytes: Long,
+    workMs: Long
+)
+
+// Everything the scheduler knows about one stage at one moment.
+// runsWaiting are the runs of the hours whose worker has not started yet.
+final case class StageReading(
+    stage: Stage,
+    atMs: Long,
+    hoursTotal: Int,
+    hoursFailed: Int,
+    runsTotal: Long,
+    runsWaiting: Long,
+    done: Vector[HourDone],
+    inFlight: Vector[HourReading]
+)
+
+// The work of a stage at one read: bytes received for the pull, runs replayed for the replay.
+final case class WorkSample(
+    atMs: Long,
+    work: Long
+)
+
+// What the reads before saw of one hour in flight. Silence is counted in reads, so it grows in steps of the interval.
+final case class HourTrack(
+    progress: Option[UnitProgress],
+    silentReads: Int,
+    stalled: Boolean
+)
+
+// What one read has to know about the reads before it.
+final case class StageHistory(
+    startedAtMs: Option[Long],
+    samples: Vector[WorkSample],
+    hours: Map[HourId, HourTrack]
+)
+
+object StageHistory {
+  val empty: StageHistory = StageHistory(startedAtMs = None, samples = Vector.empty, hours = Map.empty)
+}
+
+sealed trait HourState
+
+object HourState {
+  case object Normal extends HourState
+  case object Slow extends HourState
+
+  final case class Quiet(silentMs: Long) extends HourState
+
+  final case class Stalled(silentMs: Long) extends HourState
+}
+
+// One hour in flight as the console shows it.
+final case class HourView(
+    hour: HourId,
+    phase: String,
+    percent: Int,
+    state: HourState
+)
+
+// A change that gets a line of its own, whenever the progress lines come.
+sealed trait ProgressEvent
+
+// answers: the worker still writes its file, so the silence is on the other side.
+final case class HourStalled(
+    stage: Stage,
+    hour: HourId,
+    silentMs: Long,
+    runsDone: Long,
+    runsTotal: Long,
+    answers: Boolean
+) extends ProgressEvent
+
+final case class HourMovesAgain(
+    stage: Stage,
+    hour: HourId,
+    silentMs: Long
+) extends ProgressEvent
+
+// The numbers of one stage at one read. A speed or a time that is not known yet is None.
+final case class StageView(
+    stage: Stage,
+    hoursDone: Int,
+    hoursTotal: Int,
+    hoursFailed: Int,
+    runsDone: Long,
+    runsTotal: Long,
+    bytes: Long,
+    bytesPerSecond: Double,
+    runsPerSecond: Option[Double],
+    secondsLeft: Option[Long],
+    stalledHours: Int,
+    inFlight: Vector[HourView],
+    events: Vector[ProgressEvent]
+)
 
 // R16, the numbers: from what the scheduler read to totals, speeds, the time left and the state of every hour.
 // It is pure: the clock comes in with the reading. The rules are in docs/7-live-progress.md, section 7.5.

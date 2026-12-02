@@ -22,7 +22,10 @@ object TestLog {
     platformLogger.addHandler(handler)
     val result =
       try body
-      finally platformLogger.removeHandler(handler)
+      finally {
+        platformLogger.removeHandler(handler)
+        platformLogger.setUseParentHandlers(true)
+      }
     val records = ArgumentCaptor.forClass(classOf[LogRecord])
     verify(handler, atLeast(0)).publish(records.capture())
     result -> records.getAllValues.asScala.toVector.map(record => record.getLevel -> record.getMessage)

@@ -143,15 +143,16 @@ class ReplaySyncCommandSpec extends AnyWordSpec with Matchers {
         Bootstrap.run(arguments = arguments, command = classOf[ReplaySyncCommand])
       }
 
-      ended shouldBe Right(())
-      lines should contain(
-        Level.WARNING -> (s"hour ${quiet.key} pull STALLED · no new data for 2 s at 8 of $runs runs · " +
-          "the worker answers, the warehouse sends nothing · the tool keeps waiting")
-      )
+      val warning = Level.WARNING -> (s"hour ${quiet.key} pull STALLED · no new data for 2 s at 8 of $runs runs · " +
+        "the worker answers, the warehouse sends nothing · the tool keeps waiting")
       // How long the hour was silent before the read that saw it move depends on the machine.
-      lines.count { case (level, line) =>
+      val movesAgain = lines.indexWhere { case (level, line) =>
         level == Level.INFO && line.startsWith(s"hour ${quiet.key} pull moves again after ")
-      } shouldBe 1
+      }
+
+      ended shouldBe Right(())
+      lines should contain(warning)
+      movesAgain should be > lines.indexOf(warning)
       lines.map(_._2).filter(_.contains(" pulled (")).map(_.takeWhile(_ != '·').trim).toSet shouldBe
         Set(s"hour ${quiet.key} pulled (2/2)", s"hour ${quiet.next.key} pulled (1/2)")
       lines.map(_._2.take(12)).toSet should contain allOf ("pulling     ", "in flight   ")

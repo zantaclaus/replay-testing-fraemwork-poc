@@ -32,7 +32,7 @@ Each package may use only the packages above it in this list.
 
 | Package | What lives there | Start reading at |
 |---|---|---|
-| `replay.model` | Pure data: `HourId`, `RecordedRun`, `Verdict`, `Difference`, `ComparisonRule`, `RunResult`, `UnitSummary`, `ReplayError`, `NoPrint` | `RecordedRun`, `Verdict` |
+| `replay.model` | Pure data: `HourId`, `RecordedRun`, `Verdict`, `Difference`, `ComparisonRule`, `RunResult`, `UnitSummary`, `UnitProgress`, `ReplayError`, `NoPrint` | `RecordedRun`, `Verdict` |
 | `replay.logging` | The logging helper. It refuses `NoPrint` values | `ReplayLogger` |
 | `replay.config` | Options from the command line, settings from HOCON | `ReplaySettings` |
 | `replay.adapter` | **The contract a new agent implements** | `ReplayAdapter` |
@@ -43,11 +43,12 @@ Each package may use only the packages above it in this list.
 | `replay.source` | **The one interface to recorded data**, and the warehouse source built on the repository | `RunSource` |
 | `replay.mock` | The stand-in warehouse and the source model | `SyntheticRunSource` |
 | `replay.store` | Packs on disk: layout, writer, reader, manifest, and the janitor that cleans and evicts | `DataLayout` |
+| `replay.progress` | Live progress (R16): the progress file that a worker writes, its reader, the numbers of a stage (speed, time left, slow and stalled hours) and the text of the lines | `ProgressView` |
 | `replay.sync` | The sync step of one hour: rows to a pack | `HourSync` |
 | `replay.replayer` | The replay step: production wiring, one run, one hour | `RunReplayer` |
 | `replay.coverage` | Coverage: the agent on the workers, the scope, the state of every line without compiler noise, the source text, the verdict | `CoverageAnalyzer` |
 | `replay.report` | Report model, builder, resource series, JSON, Markdown and HTML writers | `Report` |
-| `replay.session` | Scheduler, worker JVMs, session state, code fingerprint, resource sampling, comparing two sessions | `Scheduler` |
+| `replay.session` | Scheduler, worker JVMs, session state, code fingerprint, resource sampling, the timer that prints the progress, comparing two sessions | `Scheduler` |
 | `replay.precheck` | Everything that is refused before any data is pulled, and the question to git whether a folder is ignored | `Prechecks` |
 | `replay.cli` | Commands and `main` classes | `ReplayCommand` |
 
@@ -60,6 +61,9 @@ Where do I look when...
 | A rule did not apply | `compare/PathPattern.scala`, `compare/RuleEngine.scala` |
 | The pack looks wrong | `sync/PackAssembler.scala`, `store/PackReader.scala` |
 | An hour failed or hangs | `session/Scheduler.scala`, `session/WorkerLauncher.scala`, and `units/<hour>/*.log` in the session folder |
+| A progress line shows a wrong number | `progress/ProgressView.scala`, and `units/<hour>/<step>-progress.json` in the session folder |
+| A progress line reads wrong | `progress/ProgressLines.scala` |
+| No progress line comes, or an hour is called stalled | `session/ProgressReporter.scala`, `progress/WorkerProgress.scala`, and the settings `replay.progress.*` |
 | The tool refused to start | `precheck/Prechecks.scala`, `config/ReplayOptions.scala` |
 | I need another option or limit | `resources/reference.conf`, `config/ReplaySettings.scala` |
 | The report should show something else | `report/ReportBuilder.scala`, `resources/replay-report-template.html` |
@@ -77,16 +81,21 @@ ReplayMain -> Bootstrap                 read options, find the adapter, load set
   ReplayCommand                         the pipeline, top to bottom
     Prechecks.environment               zone, data root, login, rules, production wiring audit, coverage scope
     Janitor.sweep                       old sessions, unused packs, staging of a dead process
-    Prechecks.window                    count runs per hour (at most 4 queries), check the disk and the store cap
+    Prechecks.window                    count runs per hour (at most 4 queries), check the disk and the store cap;
+                                        a `counting runs` line every 30 s while it counts (R16)
     Janitor.makeRoom                    evict older hours when the store would outgrow its cap
     ResourceSampler.start               heap, process memory and disk every 5 s
     Scheduler.run                       two queues: sync (4) and replay (workers)
+      ProgressReporter.start            a timer: read the progress files of the running workers, print the progress (R16)
+        ProgressReader -> ProgressView -> ProgressLines
       WorkerLauncher.run("sync")        child JVM: UnitWorkerMain
+        WorkerProgress.start            sync-progress.json, replaced every 2 s: rows, bytes and runs so far
         HourSync.wholeHour
           RunSource.fetchRuns           WarehouseRunSource (JDBC) or SyntheticRunSource
             PackAssembler               rows -> one line per run, compressed on arrival
               PackWriter                runs.jsonl.gz, runs.idx, manifest.json (last), atomic move into the store
       WorkerLauncher.run("replay")      child JVM: UnitWorkerMain, started with the coverage agent
+        WorkerProgress.start            replay-progress.json, replaced every 2 s: runs replayed so far
         HourReplay.run
           PackReader.read               one RecordedRun at a time
           RunReplayer.replay            one run:
@@ -176,7 +185,7 @@ The mock environment is everything needed to run and test the framework with no 
 | Engine stand-ins | `engine-standin` | The four engine types from [the requirements, section 4](0-requirements.md#engine-types-to-code-against) |
 | A test agent of the framework | `replay-framework/src/test/scala/replay/fixture` | A very small agent that prices order lines through one downstream client, with its adapter, its fake and made-up recordings. The framework's own specs replay it, so the framework is tested end to end without the sample agent |
 | Stand-in warehouse | `replay.mock.SyntheticRunSource` | Implements `RunSource`. Makes up recorded runs on demand from a seed: no disk, repeatable, any window |
-| Source model | `replay.mock.SourceModel` | Makes every query take as long as section 3.3 says: fixed cost, cost per run, contention between streams, drift |
+| Source model | `replay.mock.SourceModel` | Makes every query take as long as section 3.3 says: fixed cost, cost per run, contention between streams, drift. The runs of a batch arrive over that time as from a real warehouse: nothing during the fixed cost, then one run after the other. One hour can be held for some seconds, to show a stalled pull (R16) |
 | Query cap | `replay.mock.QuerySlots` | Counts concurrent queries across all worker JVMs and **refuses a query above the cap**, like a real resource limit (N2) |
 | Payload filler | `replay.mock.Ballast` | Gives states the real size distribution: average 54 KB, long tail up to 2.5 MB |
 | Sample agent | `sample-agent/src/main` | A new task-handler path with three downstream clients, and five planted defects |
@@ -221,6 +230,9 @@ The end-to-end spec replays a synthetic hour and compares the report with what t
 | `-Preplay.mock.sourceModel.timeScale` | 0 | `1` waits as long as the real warehouse would. `0` does not wait |
 | `-Preplay.mock.sourceModel.drift` | 1.0 | `3` simulates office hours |
 | `-Preplay.mock.sourceModel.maxConcurrentQueries` | 4 | The cap the stand-in enforces |
+| `-Preplay.mock.sourceModel.stallHour` | none | The hour (`yyyyMMddHH`) that stops sending rows for a while, to see a stalled pull |
+| `-Preplay.mock.sourceModel.stallAfterRuns` | 0 | That hour stops after it has sent this many runs |
+| `-Preplay.mock.sourceModel.stallSeconds` | 0 | And it sends nothing for this many real seconds, whatever `timeScale` is. The stalled limit is 120 seconds, so 150 or more shows the warning |
 
 ## 4.7 Measurements
 
@@ -289,6 +301,7 @@ What these numbers do not prove:
 | R13 resource evidence | **Built** | The scheduler samples its heap, the process memory of all JVMs and the disk every 5 s. Every worker samples its heap every 2 s. `resources.csv`, and four charts of at most 600 points with the line broken at gaps. Process memory comes from `ps` (macOS and Linux) |
 | R14 pre-checks | **Built** | Hours with data, free disk, store cap. The pre-check deletes nothing, also not on a dry run |
 | R15 cleanup | **Built** | No raw rows on disk. Staging removed on every outcome and on interrupt. When `replay`, `replaySync` or `replayClean` starts: sessions older than 7 days, packs unused for 7 days, staging of a dead process. `replayClean` on request |
+| R16 live progress | **Built**, tried on the mock | Every worker writes a progress file every 2 s. The scheduler prints two lines every 30 s (`pulling` or `replaying`, and `in flight`), a `pulled` line for every hour, a `counting runs` line in a long pre-check, and a warning when an hour sends nothing for 2 minutes. A stalled hour is reported and not stopped (D19). The design is [7-live-progress.md](7-live-progress.md) |
 | N1 speed | **Built**, measured on the mock | Section 4.7 |
 | N2 warehouse load | **Built** | One setting. The stand-in refuses queries above the cap |
 | N3 memory | **Built** | Fixed heap per JVM, streaming everywhere |
@@ -304,7 +317,7 @@ What these numbers do not prove:
 | JDBC data source | **Built, never run against a real warehouse** | Three queries, each filtered on `datadate` and `hour`, nothing sorted or grouped on the server. Specs check the SQL text, the bound values and the row mapping with Mockito on the JDBC types. The dialect and the column types of the real warehouse still have to be confirmed |
 | Commands | **Built**, all seven | `replay`, `replaySync`, `replayRun`, `replayCompare`, `replayReport`, `replayProbe`, `replayClean` |
 | Middle loop | **Built** | `-Preplay.runsOf=<session> -Preplay.verdicts=...` replays only the runs that were not a Match |
-| Specs | **Built**: 83 spec classes and 511 tests in the framework, 2 spec classes and 19 tests in the sample agent | Every source file of the framework has a spec of its own, except two that hold only interfaces. The framework has an end-to-end spec on a small test agent of its own (`ReplayCommandSpec`), and the sample agent has another |
+| Specs | **Built**: 90 spec classes and 592 tests in the framework, 2 spec classes and 19 tests in the sample agent | Every source file of the framework has a spec of its own, except two that hold only interfaces. The framework has an end-to-end spec on a small test agent of its own (`ReplayCommandSpec`), and the sample agent has another |
 
 ### Compiler noise the coverage gap list leaves out
 
