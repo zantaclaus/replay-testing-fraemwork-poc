@@ -104,9 +104,14 @@ class Janitor @Inject() (replaySettings: ReplaySettings, dataLayout: DataLayout)
 
   // A session goes together with its report.
   def deleteSession(session: String): Cleaned = {
-    val folders = Vector(dataLayout.sessionDirectory(session), dataLayout.reportDirectory(session))
-    if (Files.isDirectory(folders.head))
-      Cleaned(sessions = 1, packs = 0, stagingFolders = 0, bytes = folders.map(delete).sum)
+    val results = dataLayout.sessionDirectory(session)
+    if (Files.isDirectory(results))
+      Cleaned(
+        sessions = 1,
+        packs = 0,
+        stagingFolders = 0,
+        bytes = Vector(results, dataLayout.reportDirectory(session)).map(delete).sum
+      )
     else Cleaned.nothing
   }
 

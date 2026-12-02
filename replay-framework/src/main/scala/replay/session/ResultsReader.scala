@@ -31,8 +31,8 @@ class ResultsReader @Inject() (dataLayout: DataLayout) {
       .map(error => s"$error")
       .flatMap { results =>
         // A line that cannot be read must not look like a run that was never replayed.
-        val unreadable = results.indexWhere(_.isEmpty)
-        if (unreadable >= 0) Left(s"line ${unreadable + 1} is not a result") else Right(results.flatten)
+        results.zipWithIndex.collectFirst { case (None, index) => s"line ${index + 1} is not a result" }
+          .toLeft(results.flatten)
       }
       .left
       .map(problem => ReplayError.Io(s"cannot read the results of hour ${hour.key} in session $session: $problem"))

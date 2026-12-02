@@ -14,7 +14,6 @@ import replay.model.NoPrint
 import replay.model.ReplayError
 import replay.model.RowKind
 import replay.model.TaskRow
-import scala.collection.mutable
 import scala.util.Failure
 import scala.util.Success
 import scala.util.Try
@@ -38,15 +37,18 @@ class JdbcWarehouseRepository @Inject() (
     val stateIds = data.selectingStateIds.toVector.sorted
     val sql = s"SELECT run_id, created_at FROM ${warehouse.taskTable} WHERE ${in(partitions)} " +
       s"AND agent_name = ? AND kind = 'INPUT' AND state_id IN (${marks(stateIds.size)})"
-    val firstInput = mutable.Map.empty[String, Timestamp]
-    query(sql = sql, values = values(partitions) ++ Vector(data.agentName) ++ stateIds) { row =>
+    fold(
+      sql = sql,
+      values = values(partitions) ++ Vector(data.agentName) ++ stateIds,
+      start = Map.empty[String, Timestamp]
+    ) { (firstInput, row) =>
       val runId = row.getString(1)
       val at = row.getTimestamp(2)
-      if (firstInput.get(runId).forall(_.after(at))) firstInput.update(runId, at)
-    }.map { _ =>
+      if (firstInput.get(runId).forall(_.after(at))) firstInput.updated(runId, at) else firstInput
+    }.map { firstInput =>
       val from = Timestamp.valueOf(hour.start)
       val until = Timestamp.valueOf(hour.next.start)
-      firstInput.toVector.filter { case (_, at) => at.before(until) && (at.equals(from) || at.after(from)) }
+      firstInput.toVector.filter { case (_, at) => at.before(until) && at.compareTo(from) >= 0 }
         .sortBy { case (runId, at) => (at.getTime, runId) }
         .map(_._1)
     }
@@ -61,10 +63,17 @@ class JdbcWarehouseRepository @Inject() (
       s"AND run_id IN (${marks(runIds.size)})"
     // A row of a kind the tool does not know is never handed on as if it were an INPUT row. The query is read
     // to its end, and then it fails with the first such kind.
-    var unknownKind: Option[String] = None
-    query(sql = sql, values = values(partitions) ++ Vector(data.agentName) ++ runIds) { row =>
+    fold(
+      sql = sql,
+      values = values(partitions) ++ Vector(data.agentName) ++ runIds,
+      start = JdbcWarehouseRepository.TaskRead(rows = 0L, unknownKind = None)
+    ) { (read, row) =>
       RowKind.parse(Option(row.getString(5)).getOrElse("")) match {
-        case Left(problem) => unknownKind = unknownKind.orElse(Some(s"$problem in run ${row.getString(1)}"))
+        case Left(problem) =>
+          read.copy(
+            rows = read.rows + 1,
+            unknownKind = read.unknownKind.orElse(Some(s"$problem in run ${row.getString(1)}"))
+          )
         case Right(kind) =>
           handle(
             TaskRow(
@@ -80,11 +89,12 @@ class JdbcWarehouseRepository @Inject() (
               partition = partition(datadate = row.getString(10), hourOfDay = row.getInt(11), fallback = hour)
             )
           )
+          read.copy(rows = read.rows + 1)
       }
-    }.flatMap { rows =>
-      unknownKind.fold[Either[ReplayError, Long]](Right(rows)) { problem =>
-        Left(ReplayError.Io(s"the task table of hour ${hour.key} cannot be read: $problem"))
-      }
+    }.flatMap { read =>
+      read.unknownKind
+        .map[ReplayError](problem => ReplayError.Io(s"the task table of hour ${hour.key} cannot be read: $problem"))
+        .toLeft(read.rows)
     }
   }
 
@@ -92,20 +102,22 @@ class JdbcWarehouseRepository @Inject() (
     val partitions = Vector(hour.previous, hour, hour.next)
     val sql = "SELECT run_id, agent_name, dependency, method, request, response, error, created_at, datadate, hour " +
       s"FROM ${warehouse.callTable} WHERE ${in(partitions)} AND agent_name = ? AND run_id IN (${marks(runIds.size)})"
-    query(sql = sql, values = values(partitions) ++ Vector(data.dependencyAgentName) ++ runIds) { row =>
-      handle(
-        CallRow(
-          runId = row.getString(1),
-          agentName = row.getString(2),
-          dependency = row.getString(3),
-          method = row.getString(4),
-          request = Option(row.getString(5)).getOrElse(JdbcWarehouseRepository.NullJson),
-          response = Option(row.getString(6)),
-          error = Option(row.getString(7)),
-          createdAt = row.getTimestamp(8).toInstant,
-          partition = partition(datadate = row.getString(9), hourOfDay = row.getInt(10), fallback = hour)
+    fold(sql = sql, values = values(partitions) ++ Vector(data.dependencyAgentName) ++ runIds, start = 0L) {
+      (rows, row) =>
+        handle(
+          CallRow(
+            runId = row.getString(1),
+            agentName = row.getString(2),
+            dependency = row.getString(3),
+            method = row.getString(4),
+            request = Option(row.getString(5)).getOrElse(JdbcWarehouseRepository.NullJson),
+            response = Option(row.getString(6)),
+            error = Option(row.getString(7)),
+            createdAt = row.getTimestamp(8).toInstant,
+            partition = partition(datadate = row.getString(9), hourOfDay = row.getInt(10), fallback = hour)
+          )
         )
-      )
+        rows + 1
     }
   }
 
@@ -120,8 +132,8 @@ class JdbcWarehouseRepository @Inject() (
   private def partition(datadate: String, hourOfDay: Int, fallback: HourId): HourId =
     HourId.parse("%s%02d".formatLocal(Locale.ROOT, datadate, hourOfDay)).getOrElse(fallback)
 
-  // Runs one query on a borrowed connection and hands every row to `each`. Returns the number of rows.
-  private def query(sql: String, values: Vector[Any])(each: ResultSet => Unit): Either[ReplayError, Long] =
+  // Runs one query on a borrowed connection and folds its rows, one at a time, into a result that starts at `start`.
+  private def fold[A](sql: String, values: Vector[Any], start: A)(step: (A, ResultSet) => A): Either[ReplayError, A] =
     warehouseConnector.borrow().flatMap { connection =>
       val ran = Try {
         Using.resource(connection.prepareStatement(sql)) { statement =>
@@ -129,16 +141,13 @@ class JdbcWarehouseRepository @Inject() (
           statement.setQueryTimeout(warehouse.queryTimeoutSeconds)
           bind(statement = statement, values = values)
           Using.resource(statement.executeQuery()) { rows =>
-            Iterator.continually(rows.next()).takeWhile(identity).foldLeft(0L) { (count, _) =>
-              each(rows)
-              count + 1
-            }
+            Iterator.continually(rows.next()).takeWhile(identity).foldLeft(start)((result, _) => step(result, rows))
           }
         }
       }
       warehouseConnector.giveBack(connection = connection, usable = ran.isSuccess)
       ran match {
-        case Success(count) => Right(count)
+        case Success(result) => Right(result)
         case Failure(error) => Left(ReplayError.Io(s"a warehouse query failed: ${error.getMessage}"))
       }
     }
@@ -154,4 +163,7 @@ class JdbcWarehouseRepository @Inject() (
 object JdbcWarehouseRepository {
   // A NULL payload is kept as JSON null, so the run is later reported as missing data instead of breaking the pack.
   private val NullJson = "null"
+
+  // What reading the task table found so far: the rows, and the first row kind that the tool does not know.
+  private final case class TaskRead(rows: Long, unknownKind: Option[String])
 }
