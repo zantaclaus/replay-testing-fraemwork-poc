@@ -10,9 +10,9 @@ The design in short:
 
 - **Workers report counts.** Every worker writes a small file every 2 seconds: the rows, bytes and runs it has so far.
 - **The scheduler prints them.** Every 30 seconds it reads these files and prints two lines: the totals of the pull, and the hours in flight. The first lines come after 5 seconds.
-- **Silence gets a name.** An hour with no new data for 2 minutes is reported as `STALLED`. After 15 minutes it is stopped and fails alone, and the other hours go on.
+- **Silence gets a name.** An hour with no new data for 2 minutes is reported as `STALLED`, with the time it has been silent. The tool reports it and does not stop it.
 - **The constraints hold.** Whole lines only, counts only (S2), and no new warehouse query (N2).
-- **The size of the change:** 6 new classes, 14 changed ones, 5 settings, one new requirement (R16). The interface to the warehouse does not change.
+- **The size of the change:** 6 new classes, 14 changed ones, 4 settings, one new requirement (R16). The interface to the warehouse does not change.
 
 ## 7.1 The problem
 
@@ -56,7 +56,7 @@ This is a real run of `replay` over 8 hours on a cold store. It ran on the stand
 Three more gaps belong to the same problem:
 
 - **The pre-check is silent too.** It counts the runs of every hour to pull, one query per hour and 4 at a time. For 14 days that is 336 queries with no line in between.
-- **Nothing ends a worker that hangs.** `Process.waitFor()` has no limit. The query timeout (`replay.warehouse.queryTimeoutSeconds`, 600 s) ends a query that the driver can still cancel. It may not help when the connection itself is dead.
+- **Nothing ends a worker that hangs.** `Process.waitFor()` has no limit. The query timeout (`replay.warehouse.queryTimeoutSeconds`, 600 s) ends a query that the driver can still cancel. It may not help when the connection itself is dead. This design makes such a worker visible. It does not end it (D19).
 - **The design promised a line that was never built.** [1-user-journey.md, section 1.4](1-user-journey.md#step-1-ask-the-question-first-full-replay) shows a `progress` line. It has no speed, no time left and no hours in flight. This design replaces it.
 
 Gradle's own status line shows that the task runs, and for how long. It cannot say whether the pull moves.
@@ -69,7 +69,7 @@ Gradle's own status line shows that the task runs, and for how long. It cannot s
 | How far is it? | Hours pulled of hours to pull. Runs pulled of the runs the pre-check counted, with a percentage. Bytes received |
 | How fast is it, and how long will it take? | Runs per second, MB per second, and an estimate of the time left |
 | Which hours are in flight? | Each hour that is being pulled, with its own percentage |
-| Is it slow, or is it stuck? | A slow pull still moves: its numbers grow, only more slowly. A stuck pull does not move: the hour is marked `quiet` and then `STALLED`, with the time it has been silent. A stalled hour gets a warning line that says what the tool will do |
+| Is it slow, or is it stuck? | A slow pull still moves: its numbers grow, only more slowly. A stuck pull does not move: the hour is marked `quiet` and then `STALLED`, with the time it has been silent. A stalled hour gets a warning line that says where the silence is |
 
 ## 7.3 What is known without a new query
 
@@ -139,13 +139,11 @@ Why 2 minutes: the longest normal silence is the fixed cost of a query. In the s
 | **B. Report it, and stop that worker after a second, longer limit.** The hour fails alone (R12) and the other hours go on. Resume or rerun does it again | The session always ends. A stopped worker takes the path of any failed worker today, and its staging is removed (R15). | A limit that is too short stops a pull that was only very slow. So the limit is long (15 minutes), it lies above the query timeout, and it can be switched off. |
 | **C. Stop it and start the hour again at once** | Nothing to do by hand. | It sends the same queries again to a warehouse that may be the cause. Retry counts and waiting times are new states to get right. Resume and rerun exist already. |
 
-**Decision: B.** With the limit set to 0 the tool behaves like A.
+**Decision: A.** It was taken in the review of this design: this change adds the display, and it does not change what the tool does to a worker.
 
-- **The limit counts from the last data, not from the start of the hour.** Every row that arrives sets it back. So a pull that still receives rows is never stopped, however slow it is.
-- **A stopped hour keeps nothing.** A pack enters the store only when its hour is complete. So the batches that were pulled before the silence are removed with the staging folder, and a rerun pulls the whole hour again. To go on inside an hour would be a new feature: the hour is the unit of work.
-- **The query timeout of the driver comes first.** A query that the driver can cancel ends after 10 minutes, with the driver's message in the step log. The limit here is for the case where that does not work.
-- **A socket timeout in the JDBC URL** covers part of this. But it depends on the driver, and the URL belongs to the organisation. The limit here holds for every source and for both steps.
-- **The display works without this decision.** It can be agreed on its own.
+- **What ends a stalled hour stays as it is today.** The query timeout of the driver (`replay.warehouse.queryTimeoutSeconds`, 10 minutes) cancels a query that runs too long, when the driver is still able to. The hour then fails alone (R12), and a rerun pulls it again. When the driver cannot cancel, the engineer ends the session with Ctrl-C.
+- **The new part is that the engineer can see it.** The console names the hour and says how long it has been silent, so the engineer can decide.
+- **Option B stays a candidate for a later change.** The first version of this design proposed it. If it is taken up: the limit must count from the last data, so that a pull that still receives rows is never stopped. A stopped hour keeps nothing, because a pack enters the store only when its hour is complete. And the limit must lie above the query timeout, so that the driver's own message comes first.
 
 ## 7.5 The design
 
@@ -160,7 +158,7 @@ Why 2 minutes: the longest normal silence is the fixed cost of a query. In the s
  |            v                   | sync-progress.json|                    left, states   | --> in flight  2026112714 80% ...
  | WorkerProgress  timer, 2 s ----+-----------------> |   ProgressLines    numbers to     |     hour 2026112716 pull STALLED ...
  |                                |  (replaced in     |                    text           |
- +--------------------------------+   one step)       |   WorkerLauncher.stop(hour)       |
+ +--------------------------------+   one step)       |                                   |
                                                       +-----------------------------------+
 ```
 
@@ -208,7 +206,7 @@ The file holds counts, an hour key and fixed words. It has no field for free tex
 - **The replay has the same numbers, without bytes.** Its speed is the runs replayed in the last 2 minutes, per second. Hours that a resumed session finds finished count as replayed from the start.
 - **One printer.** The reporter prints every progress line and every hour line, one after the other. So the two lines of a heartbeat always stay together.
 
-### Slow, stalled, stopped
+### Slow and stalled
 
 "Data" means: a row received, a batch written or a step to the next phase for a pull, and a run replayed for a replay. The scheduler compares the file of each hour with the one it read 30 seconds before.
 
@@ -217,14 +215,13 @@ The file holds counts, an hour key and fixed words. It has no field for free tex
 | Normal | New data since the line before | `62%` | Nothing |
 | Quiet | No new data since the line before, for less than 2 minutes | `62% quiet 30 s` | Nothing. A query that starts is silent for a while |
 | Slow | In flight for 2 minutes or more, and under half the usual speed. The speed of an hour is its MB received per second since it began. Usual is the median over the hours of this session, pulled or in flight. With fewer than 3 hours to compare, no hour is called slow | `62% slow` | Nothing. The time left already counts it |
-| Stalled | No new data for `stalledAfterSeconds` (2 minutes) | `62% STALLED 2m 00s`, and one warning line | Waits |
-| Stopped | No new data for `stopAfterSeconds` (15 minutes) | A warning line, then the line of a failed hour | Stops the worker. The hour fails alone (R12), its staging is removed (R15), the other hours go on |
+| Stalled | No new data for `stalledAfterSeconds` (2 minutes) | `62% STALLED 2m 00s`, and one warning line | Keeps waiting, and keeps showing how long the hour has been silent |
 
 - **An hour shows one word:** the first that applies of `STALLED`, `quiet` and `slow`.
-- **The warning says where the silence is, and when the tool will act.** When the file is fresh but its counts stand still, the worker is alive and the warehouse sends nothing. When the file itself is old, the worker JVM does not answer.
-- **Silence is counted in the scheduler's own reads,** so it grows in steps of the interval: 30 s, 1 minute, and so on. `STALLED 2m 00s` means at least 2 minutes. A read that comes much later than planned means the laptop slept. It counts as one interval. So waking the laptop does not stop every worker at once.
+- **The warning says where the silence is.** When the file is fresh but its counts stand still, the worker is alive and the warehouse sends nothing. When the file itself is old, the worker JVM does not answer.
+- **Silence is counted in the scheduler's own reads,** so it grows in steps of the interval: 30 s, 1 minute, and so on. `STALLED 2m 00s` means at least 2 minutes. A read that comes much later than planned means the laptop slept. It counts as one interval. So waking the laptop does not mark every hour as stalled.
 - **Both steps are watched all the time,** whatever the heartbeat shows. A run has a time limit of 2 s (N6). Two minutes without a replayed run mean that the replay worker itself hangs.
-- **A stopped hour is a failed hour, nothing new.** `replay` still ends with exit code 0 and shows the hour as failed in the report. `replaySync` still ends with exit code 12 and names the hour. `-Preplay.resume=latest`, `-Preplay.rerun=<hour>` or a second `replaySync` pulls it again.
+- **The tool does not stop a stalled hour (D19).** The hour ends as it does today: the driver cancels the query after its timeout and the hour fails alone, or the engineer presses Ctrl-C. `-Preplay.resume=latest`, `-Preplay.rerun=<hour>` or a second `replaySync` pulls the hour again.
 - **A side effect:** if row streaming does not work on the real warehouse ([5-data-handling-notes.md, section 5.2](5-data-handling-notes.md#52-jdbc-streaming-and-normal-fetch)), bytes arrive in one jump per query. The console then shows `quiet` on many lines, which is a hint to check it.
 
 ### Settings
@@ -236,10 +233,9 @@ Every limit is one setting, as everywhere else.
 | `replay.progress.intervalSeconds` | `-Preplay.progressSeconds` | 30 | The progress lines come this often. 0 prints only the lines for changes. The files are then still read every 30 s, to find a stalled hour |
 | `replay.progress.workerIntervalMs` | none | 2000 | How often a worker writes its file |
 | `replay.progress.stalledAfterSeconds` | `-Preplay.stalledAfterSeconds` | 120 | No new data for this long: the hour is stalled |
-| `replay.progress.stopAfterSeconds` | `-Preplay.stopAfterSeconds` | 900 | No new data for this long: the worker is stopped. 0 never stops one |
 | `replay.progress.slowBelow` | none | 0.5 | Under this share of the usual speed, an hour is slow |
 
-Refused at start-up: an interval below 0, and a `stopAfterSeconds` that is not 0 and not above both `stalledAfterSeconds` and `replay.warehouse.queryTimeoutSeconds`. The driver's own timeout should come first, because it gives the better message.
+Refused at start-up: an interval below 0, and a `stalledAfterSeconds` below 1.
 
 ### How the constraints are kept
 
@@ -251,7 +247,7 @@ Refused at start-up: an interval below 0, and a `stopAfterSeconds` that is not 0
 | Data stays local (S1) | The file is in the session folder, under the data root |
 | Memory (N3) | A worker keeps a few counters. The scheduler keeps the last files of the hours in flight |
 | Isolation (R12) | The scheduler only reads. A worker that cannot write its file goes on pulling |
-| Cleanup (R15) | The file is deleted with its session. The staging of a stopped worker is removed as for any failed hour |
+| Cleanup (R15) | The file is deleted with its session |
 | Speed (N1) | A counter per row, where a row is 54 KB on average. A file of about 200 bytes every 2 s per worker |
 
 ## 7.6 What the console shows
@@ -362,13 +358,13 @@ The same run with one made-up change: the warehouse sends no rows for hour 20261
 17:28:50 INFO    in flight   2026112716 48% quiet 1m 00s · 2026112717 50% · 2026112718 29% · 2026112719 20%
 17:29:20 INFO    pulling     4 of 8 hours · 97,089 of 155,622 runs (62%) · 22.6 GB of rows · 183 runs/s · 38 MB/s · about 5 min left
 17:29:20 INFO    in flight   2026112716 48% quiet 1m 30s · 2026112717 58% · 2026112718 36% · 2026112719 27%
-17:29:50 WARNING hour 2026112716 pull STALLED · no new data for 2m 00s at 10,000 of 20,651 runs · the worker answers, the warehouse sends nothing · the tool stops it at 17:42:50 if no data comes
+17:29:50 WARNING hour 2026112716 pull STALLED · no new data for 2m 00s at 10,000 of 20,651 runs · the worker answers, the warehouse sends nothing · the tool keeps waiting
 17:29:50 INFO    pulling     4 of 8 hours · 103,089 of 155,622 runs (66%) · 23.7 GB of rows · 167 runs/s · 38 MB/s · about 4 min left (1 hour stalled)
 17:29:50 INFO    in flight   2026112716 48% STALLED 2m 00s · 2026112717 67% · 2026112718 44% · 2026112719 34%
 ```
 
 - **The hour first shows as `quiet`.** That is normal for up to 2 minutes.
-- **At 2 minutes it gets one warning line.** The line says where the silence is, and when the tool will act.
+- **At 2 minutes it gets one warning line.** The line says where the silence is, and that the tool keeps waiting.
 - **The other three hours go on.** The time left no longer counts the stalled hour, and says so.
 
 If rows come again, one line says it, and the hour is normal again:
@@ -381,16 +377,14 @@ If rows come again, one line says it, and the hour is normal again:
 17:31:20 INFO    in flight   2026112716 48% · 2026112717 83% · 2026112718 66% · 2026112719 55%
 ```
 
-If no rows come, the tool stops the worker 15 minutes after the last data. By then the other hours are pulled and replayed. The hour fails alone, with the line a failed hour has today:
+If no rows come, the tool keeps waiting and keeps saying so. Here the other hours are pulled, and the session waits for this one hour only:
 
 ```text
-17:42:20 INFO    pulling     7 of 8 hours · 144,971 of 155,622 runs (93%) · 33.1 GB of rows · 0 runs/s · 0 MB/s · time left not known (1 hour stalled)
-17:42:20 INFO    in flight   2026112716 48% STALLED 14m 30s
-17:42:50 WARNING hour 2026112716 pull stopped · no new data for 15m 00s at 10,000 of 20,651 runs · the other hours are not affected
-17:42:50 INFO    hour 2026112716 done (8/8) · 155,622 runs · match 83.22% · expected difference 1.39% · mismatch 1.47% · couldn't replay 13.92% · FAILED: the sync worker was stopped after 15m 00s without data
+17:36:20 INFO    pulling     7 of 8 hours · 144,971 of 155,622 runs (93%) · 33.1 GB of rows · 0 runs/s · 0 MB/s · time left not known (1 hour stalled)
+17:36:20 INFO    in flight   2026112716 48% STALLED 8m 30s
 ```
 
-The session then ends as today. The report shows the hour as failed, and `-Preplay.rerun=2026112716` pulls it again.
+The hour then ends as it does today. When the driver cancels the query after its timeout of 10 minutes, the hour fails alone, with the line a failed hour has today, and `-Preplay.rerun=2026112716` pulls it again. When the driver cannot cancel, these two lines keep coming, and the engineer ends the session with Ctrl-C.
 
 ### A warm store
 
@@ -432,7 +426,7 @@ To add to section 2.1, after R15:
 >     - **How often:** progress lines at least every 30 seconds while an hour is pulled or replayed, and the first ones within 10 seconds. The interval is one setting. The pre-check reports in the same way while it counts.
 >     - **The pull:** hours pulled of the hours to pull, runs pulled of the runs that the pre-check counted, bytes received, the speed in runs and in MB per second, an estimate of the time left, and each hour in flight with its share.
 >     - **The replay:** when no pull is left, the same for the replay: hours and runs replayed of the total, the speed, and an estimate of the time left.
->     - **Slow and stalled:** an hour that runs at under half the usual speed is marked slow. An hour with no new data for longer than a limit (default 2 minutes) is reported as stalled, with the time it has been silent. An hour with no new data for longer than a second limit (default 15 minutes) is stopped and fails alone (R12). Both limits are settings.
+>     - **Slow and stalled:** an hour that runs at under half the usual speed is marked slow. An hour with no new data for longer than a limit (default 2 minutes) is reported as stalled, with the time it has been silent. The tool reports it and does not stop it. The limit is a setting.
 >     - **Whole lines:** every update is a complete line. Nothing is drawn again in place, so the output reads the same in a terminal, under Gradle and in a file.
 >     - **Counts only:** a progress line holds counts, sizes, times, speeds, hour keys and fixed words. Never a payload, a run id, or a text that comes from recorded data or from an error of the warehouse (S2).
 >     - **No extra load:** the progress is made from the rows that the pull receives anyway and from the counts of the pre-check. It adds no warehouse query (N2).
@@ -445,10 +439,10 @@ Other places to update when the design is built:
 | [1-user-journey.md](1-user-journey.md) | 1.4, step 1 | The example output of section 7.6 replaces the `progress` line |
 | [1-user-journey.md](1-user-journey.md) | 1.5 | A new row: "A pull stalls" |
 | [2-architecture.md](2-architecture.md) | 2.4 | "The scheduler only reads `unit.json` and the exit code" gains the progress file |
-| [2-architecture.md](2-architecture.md) | 2.5, 2.11, 2.16 | The two new files, the five settings, the row for R16 |
+| [2-architecture.md](2-architecture.md) | 2.5, 2.11, 2.16 | The two new files, the four settings, the row for R16 |
 | [3-decisions.md](3-decisions.md) | after D15 | D16 to D19 |
 | [4-code-design.md](4-code-design.md) | 4.3, 4.4, 4.8 | The package `replay.progress`, the new classes, the status of R16 |
-| [README.md](../README.md) | Commands, and the last section | The three options. "R1 to R15" becomes "R1 to R16" |
+| [README.md](../README.md) | Commands, and the last section | The two options. "R1 to R15" becomes "R1 to R16" |
 
 ## 7.8 Classes that change
 
@@ -461,7 +455,7 @@ Other places to update when the design is built:
 | `ProgressReader` | `replay.progress` | In the scheduler: reads the file of one step of one hour. A file that cannot be read, or that another process wrote, counts as no file |
 | `ProgressView` | `replay.progress` | Pure: from the files, the plan and the clock to totals, speeds, time left and the state of every hour |
 | `ProgressLines` | `replay.progress` | Pure: from that view to the lines of section 7.6 |
-| `ProgressReporter` | `replay.session` | The timer in the scheduler JVM: read, work out, print. It prints a warning when an hour stalls, and asks `WorkerLauncher` to stop a worker at the second limit |
+| `ProgressReporter` | `replay.session` | The timer in the scheduler JVM: read, work out, print. It prints a warning when an hour stalls, and a line when it moves again |
 
 `replay.progress` is a new package. In the list of [4-code-design.md, section 4.3](4-code-design.md#43-packages-of-the-framework) it stands after `replay.store` and before `replay.sync`, so that `sync`, `replayer` and `session` may use it. It uses only `model`, `logging`, `config` and `store`.
 
@@ -474,11 +468,11 @@ Other places to update when the design is built:
 | `HourReplay` | Reports the number of runs to replay, and every run it has replayed |
 | `UnitWorkerCommand` | Starts `WorkerProgress` with the file of its step, where it starts `WorkerHeapSampler` today |
 | `DataLayout` | The path of the progress file of a step |
-| `WorkerLauncher` | Knows which process runs which step of which hour. A new `stop` for one worker: it asks the process to end, so that the worker's shutdown hook removes the half-built pack, and it kills the process if it has not ended after a few seconds. The hour then fails with the reason in its failure text |
+| `WorkerLauncher` | Tells the reporter which process runs which step of which hour, when it starts and when it ends. It starts and ends workers as it does today |
 | `Scheduler` | Tells the reporter which hours it has, and when a worker starts and ends. `syncOnly` takes the expected runs, which it does not get today. The hour lines go through the reporter. The `done` line is printed when the replay ends, and no longer as one more task on the replay queue |
 | `ReplayCommand`, `ReplaySyncCommand` | Start and stop the reporter around the scheduler, as `ReplayCommand` does with `ResourceSampler`. `ReplaySyncCommand` passes the counts of the plan to `syncOnly` |
 | `Prechecks` | Prints a `counting runs` line when 30 seconds have passed since its last line |
-| `ReplaySettings`, `ReplayOptions`, `reference.conf` | The five settings, the three options, the checks at start-up |
+| `ReplaySettings`, `ReplayOptions`, `reference.conf` | The four settings, the two options, the checks at start-up |
 | `SyntheticRunSource`, `SourceModel` | The stand-in warehouse delivers rows as a real one does: nothing during the fixed cost of a query, then the rows spread over the rest of its time. Today it makes all rows of a batch at once and sleeps afterwards. And one new knob: one hour stops sending rows after a number of runs, for a number of seconds. Section 7.9 uses both |
 
 ### Not changed
@@ -498,8 +492,8 @@ All of it runs on made-up data, with no warehouse (S5).
 | The text | `ProgressLinesSpec` compares whole lines. The lines of section 7.6 are its cases |
 | Counts only | `UnitProgress` has no text field except the hour key and the fixed words, and `UnitProgressSpec` asserts its whole JSON |
 | The file | `WorkerProgressSpec` and `ProgressReaderSpec` write and read in a temporary folder: half a file, a file of another process, no file |
-| Stalled and stopped | `ProgressReporterSpec` with a mock `WorkerLauncher` and a clock it moves by hand: a warning once, `stop` once, nothing after a late read |
-| End to end | `ReplaySyncCommandSpec` and `ReplayCommandSpec` gain a case each: the stand-in holds one hour for a few seconds, with the limits set to 1 s and 3 s. The log has a progress line, a stalled line and a failed hour, and the other hours are in the store |
+| Stalled | `ProgressReporterSpec` with a clock it moves by hand: one warning when an hour stalls, one line when it moves again, no warning after a late read |
+| End to end | `ReplaySyncCommandSpec` and `ReplayCommandSpec` gain a case each: the stand-in holds one hour for a few seconds, with the stalled limit set to 1 s. The log has a progress line, a stalled line and a `moves again` line, and every hour is in the store |
 | By hand | `-Preplay.mock.sourceModel.timeScale=1` makes the stand-in as slow as the model of the warehouse. The new knob makes one hour stall. `-Preplay.mock.sourceModel.drift=3` makes every hour slow |
 
 ## 7.10 Left out, and open questions
@@ -511,15 +505,15 @@ Left out on purpose:
 - **No exact total per hour from the worker.** A pull uses the pre-check's count of its hour. The worker could report the size of its own run id list, but that needs a new method on `RowSink`, which the organisation's source uses. The two counts come from the same query, so it is not worth a change of that interface.
 - **No time estimate before the pull starts.** The journey shows "about 6 h at 4 queries" in the plan line. It needs the speed of earlier pulls. The manifests hold it (`runs` and `syncMs`), so it is a small step after this one.
 - **No chart of the pull speed in the report.** The scheduler could add its totals to `resources.csv` later (R13).
-- **No retry of a stopped hour** (D19, option C).
+- **No stop and no retry of a stalled hour** (D19, options B and C). The tool reports the hour, and what ends it stays as it is today.
 - **`replayRun` and `replayProbe`.** They are short commands, and they stay as they are.
 - **The CI design.** It is the next task. Two things carry over. These lines hold counts only, so they are safe in a CI log. And in the captured run the separator `·` came out as `?`, because that console was not UTF-8. This is true for every line of the tool today, and a CI log can have the same problem.
 
 Agreed in review:
 
 - **The defaults of the display:** lines every 30 seconds, and stalled after 2 minutes. The first probe on the real warehouse should still check the 2 minutes: a good value is about three times the fixed cost of a query at 4 streams.
+- **A stalled hour is only reported (D19).** This change adds the display. It does not stop a worker.
 
-Open questions:
+Open question:
 
-1. **Stopping a stalled hour (D19).** May the tool stop it by itself after 15 minutes, or should it only report it?
-2. **Long sessions.** A first pull of 14 days takes about 6 hours, which is about 720 pairs of lines at 30 seconds. Should the interval grow by itself after the first minutes, or is the setting enough? The design keeps one fixed interval, so that the engineer always knows when the next line is due.
+- **Long sessions.** A first pull of 14 days takes about 6 hours, which is about 720 pairs of lines at 30 seconds. Should the interval grow by itself after the first minutes, or is the setting enough? The design keeps one fixed interval, so that the engineer always knows when the next line is due.
