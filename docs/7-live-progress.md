@@ -513,8 +513,11 @@ Left out on purpose:
 - **`replayRun` and `replayProbe`.** They are short commands, and they stay as they are.
 - **The CI design.** It is the next task. Two things carry over. These lines hold counts only, so they are safe in a CI log. And in the captured run the separator `·` came out as `?`, because that console was not UTF-8. This is true for every line of the tool today, and a CI log can have the same problem.
 
+Agreed in review:
+
+- **The defaults of the display:** lines every 30 seconds, and stalled after 2 minutes. The first probe on the real warehouse should still check the 2 minutes: a good value is about three times the fixed cost of a query at 4 streams.
+
 Open questions:
 
-1. **The defaults.** Are 30 seconds, 2 minutes and 15 minutes right? The first probe on the real warehouse should check the 2 minutes: a good value is about three times the fixed cost of a query at 4 streams.
-2. **Stopping a stalled hour (D19).** May the tool stop it by itself, or should it only report it?
-3. **Long sessions.** A first pull of 14 days takes about 6 hours, which is about 720 pairs of lines at 30 seconds. Should the interval grow by itself after the first minutes, or is the setting enough? The design keeps one fixed interval, so that the engineer always knows when the next line is due.
+1. **Stopping a stalled hour (D19).** May the tool stop it by itself after 15 minutes, or should it only report it?
+2. **Long sessions.** A first pull of 14 days takes about 6 hours, which is about 720 pairs of lines at 30 seconds. Should the interval grow by itself after the first minutes, or is the setting enough? The design keeps one fixed interval, so that the engineer always knows when the next line is due.
