@@ -141,6 +141,8 @@ Why 2 minutes: the longest normal silence is the fixed cost of a query. In the s
 
 **Decision: B.** With the limit set to 0 the tool behaves like A.
 
+- **The limit counts from the last data, not from the start of the hour.** Every row that arrives sets it back. So a pull that still receives rows is never stopped, however slow it is.
+- **A stopped hour keeps nothing.** A pack enters the store only when its hour is complete. So the batches that were pulled before the silence are removed with the staging folder, and a rerun pulls the whole hour again. To go on inside an hour would be a new feature: the hour is the unit of work.
 - **The query timeout of the driver comes first.** A query that the driver can cancel ends after 10 minutes, with the driver's message in the step log. The limit here is for the case where that does not work.
 - **A socket timeout in the JDBC URL** covers part of this. But it depends on the driver, and the URL belongs to the organisation. The limit here holds for every source and for both steps.
 - **The display works without this decision.** It can be agreed on its own.
@@ -472,7 +474,7 @@ Other places to update when the design is built:
 | `HourReplay` | Reports the number of runs to replay, and every run it has replayed |
 | `UnitWorkerCommand` | Starts `WorkerProgress` with the file of its step, where it starts `WorkerHeapSampler` today |
 | `DataLayout` | The path of the progress file of a step |
-| `WorkerLauncher` | Knows which process runs which step of which hour. A new `stop` for one worker. The hour then fails with the reason in its failure text |
+| `WorkerLauncher` | Knows which process runs which step of which hour. A new `stop` for one worker: it asks the process to end, so that the worker's shutdown hook removes the half-built pack, and it kills the process if it has not ended after a few seconds. The hour then fails with the reason in its failure text |
 | `Scheduler` | Tells the reporter which hours it has, and when a worker starts and ends. `syncOnly` takes the expected runs, which it does not get today. The hour lines go through the reporter. The `done` line is printed when the replay ends, and no longer as one more task on the replay queue |
 | `ReplayCommand`, `ReplaySyncCommand` | Start and stop the reporter around the scheduler, as `ReplayCommand` does with `ResourceSampler`. `ReplaySyncCommand` passes the counts of the plan to `syncOnly` |
 | `Prechecks` | Prints a `counting runs` line when 30 seconds have passed since its last line |
