@@ -19,8 +19,7 @@ class GitWorkTrees @Inject() () {
   // The git work tree that holds `folder`, when there is one.
   def enclosing(folder: Path): Option[Path] =
     Iterator
-      .iterate(folder.toAbsolutePath.normalize)(_.getParent)
-      .takeWhile(_ != null)
+      .unfold(Option(folder.toAbsolutePath.normalize))(_.map(directory => directory -> Option(directory.getParent)))
       .find(directory => Files.exists(directory.resolve(".git")))
 
   // Asks git itself, because only git knows every ignore file that applies to a folder.
