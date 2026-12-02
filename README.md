@@ -17,6 +17,7 @@ This repository holds the framework, its design, and a mock environment that nee
 | [docs/4-code-design.md](docs/4-code-design.md) | Code layout, the contracts, the mock environment, measurements, what is built |
 | [docs/5-data-handling-notes.md](docs/5-data-handling-notes.md) | How data moves from the warehouse to the laptop, and how long it stays there |
 | [docs/6-guide-for-the-porting-agent.md](docs/6-guide-for-the-porting-agent.md) | For an AI agent: how to carry the framework into the main repository and plug a real agent in |
+| [docs/7-live-progress.md](docs/7-live-progress.md) | A design that is not built yet: what the console shows while data is pulled and replayed |
 
 The documents use an agent named `sample` in their examples. That agent is on the branch `feature/sample-agent-adapter`.
 
