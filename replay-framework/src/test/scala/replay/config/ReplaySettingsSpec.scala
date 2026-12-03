@@ -45,7 +45,7 @@ class ReplaySettingsSpec extends AnyWordSpec with Matchers {
       workerIntervalMs = 2000L,
       stalledAfterSeconds = 120,
       slowBelow = 0.5,
-      panelIntervalMs = 2000L
+      panelIntervalMs = 1000L
     ),
     warehouse = WarehouseSettings(
       url = "",
