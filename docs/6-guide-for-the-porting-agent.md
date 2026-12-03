@@ -17,7 +17,7 @@ Your work has three phases. Finish and report each phase before you start the ne
 
 | Phase | Result | Needs the warehouse |
 |---|---|---|
-| **A** | The framework is one module of the main repository. Its 650 specs pass there. | No |
+| **A** | The framework is one module of the main repository. Its 651 specs pass there. | No |
 | **B** | The real agent's new task-handler path is plugged in through an adapter, and replays made-up data end to end. | No |
 | **C** | Together with the human: the first replay of real recorded hours. | Yes |
 
@@ -89,7 +89,7 @@ git checkout main && ./gradlew build
 git checkout feature/sample-agent-adapter && ./gradlew build
 ```
 
-- `main` runs 650 specs, and the feature branch 19 more once `main` is merged into it. All pass.
+- `main` runs 651 specs, and the feature branch 19 more once `main` is merged into it. All pass.
 - If the laptop cannot reach Maven Central, ask the human which repository mirror to use. Do not turn off any verification.
 
 Then run the sample once and open the report it names in its last log line:
@@ -108,7 +108,7 @@ Find these things first, and write them down as a table "reference → main repo
 |---|---|
 | How modules are declared, how library versions are managed, how ScalaTest is run, which formatter runs, where the ArchUnit rules are | The framework becomes one module that follows these |
 | The real engine types for `TaskInputMapper`, `TaskHandler`, `TaskOutputMapper` and `TaskOutcome`: package, signatures, effect type, retries, request context | They replace the stand-ins, in one file |
-| The project logging helper | `ReplayLogger` must write through it |
+| The project logging helper | `ReplayLogger` must write through it, and `SessionLog` must listen to it |
 | The package of the Guice annotations in use (`com.google.inject`, `javax.inject` or `jakarta.inject`) | The framework uses `com.google.inject` |
 | The agent to migrate: its input mapper, handler and output mapper, its production Guice module, its state type and the JSON codec of that state | The adapter names them |
 | The agent's downstream boundaries: every `*Client`, `*Proxy` and `*Repository` it can reach | Each one needs a fake |
@@ -134,13 +134,13 @@ Do not connect to the warehouse in this step.
 
 3. **Swap the engine types.** Change `wiring/EngineWiring.scala` and nothing else: its imports, and `runTask` if the effect type, the retries or the request context differ. After the change, search the module: `EngineWiring` must still be the only file that imports an engine type.
 
-4. **Point the logging at the project helper.** Change `logging/ReplayLogger.scala`. Keep its refusal to log a `NoPrint` value. Some specs read what was logged. They listen on `java.util.logging`: the helper `replay/TestLog.scala` in the test sources, and `ReplayLoggerSpec` and `ReplayProbeCommandSpec` on their own. Change these three with the helper.
+4. **Point the logging at the project helper.** Change `logging/ReplayLogger.scala`. Keep its refusal to log a `NoPrint` value. Change `logging/SessionLog.scala` with it: it listens on `java.util.logging` to write every line of a session to `console.log`, and it turns the console handlers off while the live panel has the terminal. With another logging helper it must get the lines from there, and silence the console of that helper. Some specs read what was logged. They listen on `java.util.logging`: the helper `replay/TestLog.scala` in the test sources, and `ReplayLoggerSpec`, `ReplayProbeCommandSpec` and `SessionLogSpec` on their own. Change these four with the helper.
 
 5. **Swap the Guice annotation imports** if the main repository uses another package.
 
 6. **Set the test JVM** of this module as the reference does: time zone `UTC` (`-Duser.timezone=UTC`), no heap dumps (`-XX:-HeapDumpOnOutOfMemoryError`), 1 GB heap. `PrechecksSpec` fails in another time zone, and when heap dumps are switched on. Leave `replay.productionZone = "UTC"` in `reference.conf`: the real zone is set per agent, in phase B.
 
-7. **Run the formatter and the specs.** All 650 specs must pass. Three things they need from the machine:
+7. **Run the formatter and the specs.** All 651 specs must pass. Three things they need from the machine:
    - `git` on the path: `GitWorkTreesSpec` cancels itself without it.
    - Real worker JVMs and a few seconds of real time: `ReplaySyncCommandSpec` and `ReplayCommandSpec` each have one case that watches the progress lines of a paced pull (R16). Together they take about 15 seconds.
    - Mockito 5, or `mockito-inline` with Mockito 4: `BootstrapSpec` mocks constructors.
@@ -153,13 +153,13 @@ Do not connect to the warehouse in this step.
 
 9. **Do not improve the code while you port it.** No renames, no refactors, no new features. The port must be easy to compare with the reference.
 
-**Phase A is done when** the module builds, the 650 specs pass, and you have reported the formatter and ArchUnit state and every file you changed against the reference.
+**Phase A is done when** the module builds, the 651 specs pass, and you have reported the formatter and ArchUnit state and every file you changed against the reference.
 
 ## 6.8 Step 4 (phase B): plug the real agent in
 
 Follow the commit "Plug the sample agent into the replay framework". Everything goes into the agent module's test source set (or test fixtures). The agent's production code does not change.
 
-1. **Build file of the agent's module.** Add the framework as a test dependency, apply the shared script that adds the eight replay tasks, and set the Gradle property `replayZone` to the production time zone.
+1. **Build file of the agent's module.** Add the framework as a test dependency, apply the shared script that adds the seven replay tasks, and set the Gradle property `replayZone` to the production time zone.
 
 2. **The adapter**: one class that implements `ReplayAdapter` (`adapter/ReplayAdapter.scala`). The sample is `SampleReplayAdapter.scala`.
 

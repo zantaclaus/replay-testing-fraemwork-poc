@@ -41,7 +41,7 @@ An agent is replayed from its own Gradle module. The framework is on that module
 | 2 | One class that implements `ReplayAdapter`: the agent's name, its data config, its production module, its task path, its coverage scope and its comparison rules |
 | 3 | One fake per downstream client. A fake answers from the recording of the current run through one framework call |
 | 4 | One line that registers the adapter: a file `META-INF/services/replay.adapter.ReplayAdapter` in the test resources |
-| 5 | One line in the module's build file that adds the eight replay commands: `apply(from = rootProject.file("gradle/replay-tasks.gradle.kts"))` |
+| 5 | One line in the module's build file that adds the seven replay commands: `apply(from = rootProject.file("gradle/replay-tasks.gradle.kts"))` |
 
 The contract is described in [docs/0-requirements.md, section 4](docs/0-requirements.md#4-adapter-contract-what-a-new-agent-provides) and [docs/4-code-design.md, section 4.5](docs/4-code-design.md#45-the-contracts). The branch `feature/sample-agent-adapter` is the worked example: its changes against this branch are exactly these five steps, plus synthetic data for the mock environment.
 
@@ -62,7 +62,6 @@ Every command belongs to the agent's module, and every option is `-Preplay.<name
 | `replayReport` | Write the reports of a session again, without replaying |
 | `replayProbe` | Measure how the fetch time depends on the batch size |
 | `replayClean` | Delete old data, or sessions and packs on request |
-| `replayWatch` | Show the session that runs on one screen, in a second terminal. Start it as `./gradlew -q --console=plain ...` |
 
 The options people use most:
 
@@ -77,6 +76,7 @@ The options people use most:
 | No local store | `-Preplay.retain=none` | every pack is deleted right after its replay |
 | A small store | `-Preplay.storeMaxGb=50` | packs of older hours are evicted to make room |
 | No coverage measurement | `-Preplay.coverage=false` | replay workers start without the coverage agent |
+| The whole session on one screen | start with `./gradlew -q --console=plain` | a live panel is drawn in place on the terminal, and the lines go to `console.log` in the session folder. See [While it runs](#the-same-on-one-screen) |
 | Progress lines more or less often | `-Preplay.progressSeconds=10` | the progress lines come every 10 seconds, not every 30. With 0, only the lines for changes are printed |
 | Another limit for a stalled hour | `-Preplay.stalledAfterSeconds=300` | an hour with no new data for this long gets a warning. The default is 120 |
 | Reports in another folder | `-Preplay.reportRoot=/some/folder` | inside a git work tree, a folder that git does not ignore is refused |
@@ -107,18 +107,18 @@ Every line is explained in [docs/7-live-progress.md, section 7.6](docs/7-live-pr
 
 ### The same on one screen
 
-A session also prints the command of a live panel, after its `store` line:
+Start the same command with two more flags, `-q --console=plain`, and the session shows a live panel in place of the lines:
+
+```bash
+./gradlew -q --console=plain :<agent-module>:replay -Preplay.agent=<agent> -Preplay.days=14
+```
+
+The panel is the whole session on one screen. It is on the terminal of the session, and it is drawn again in place every second. This is a real screen of a `replay` over the same 8 hours, in a later run, just after the held hour is reported as stalled:
 
 ```
-13:17:38 INFO    live panel  ./gradlew -q --console=plain :sample-agent:replayWatch -Preplay.agent=sample -Preplay.dataRoot=/tmp/replay-data
-```
-
-Run that command in a second terminal. It shows the whole session on one screen, and draws it again in place every second. This is a real screen of the same pull, in a later run, just after the held hour is reported as stalled:
-
-```
-session 20261203-131736-f62e · 2026112712 to 2026112720 (8 hours)                            13:26:14 · 8m 36s
+session 20261203-144316-9939 · 2026112712 to 2026112720 (8 hours)                            14:51:53 · 8m 35s
 --------------------------------------------------------------------------------------------------------------
-pulling     [############........]  64%   about 5 min left (1 hour stalled) · 160 runs/s · 36 MB/s
+pulling     [############........]  64%   about 4 min left (1 hour stalled) · 165 runs/s · 36 MB/s
             4 of 8 hours · 101,089 of 155,622 runs (64%) · 23.4 GB of rows
 in flight   2026112716 [#########...........]  48%   10,000 of 20,651 runs   STALLED 2m 00s
             2026112717 [###########.........]  58%   14,000 of 23,821 runs
@@ -128,20 +128,19 @@ in flight   2026112716 [#########...........]  48%   10,000 of 20,651 runs   STA
 replaying   [#######.............]  35%   waiting for the pull
             4 of 8 hours · 55,089 of 155,622 runs (35%)
 
-changes     13:26:13  hour 2026112716 pull STALLED · no new data for 2m 00s at 10,000 of 20,651 runs · the wor
-            13:25:46  hour 2026112715 done (4/8) · 55,089 runs · match 96.08% · expected difference 1.54% · mi
-            13:24:07  hour 2026112714 done (3/8) · 37,413 runs · match 96.13% · expected difference 1.57% · mi
+changes     14:51:53  hour 2026112716 pull STALLED · no new data for 2m 00s at 10,000 of 20,651 runs · the wor
+            14:50:34  hour 2026112715 done (4/8) · 55,089 runs · match 96.08% · expected difference 1.54% · mi
+            14:49:26  hour 2026112714 done (3/8) · 37,413 runs · match 96.13% · expected difference 1.57% · mi
 
 hours       00     06     12     18
 20261127                  ####!p pp
             # replayed   r replaying   = in the store   p pulling   . waiting   ! stalled   x failed
-
-Ctrl-C closes this view, and the session goes on
 ```
 
-- **It is a view, and no more.** The session writes this screen to a file every 2 seconds, and `replayWatch` shows the file. Ctrl-C closes the view, and the session goes on.
-- **It needs `-q --console=plain`,** because Gradle passes a screen that is drawn in place on only with these two flags. With other flags it stops and gives the right command. The terminal must be 110 columns wide.
-- **It can be started first.** It waits for a session, shows the one that wrote last, and ends when that session ends.
+- **One command in one terminal.** There is nothing else to start. When the session has ended, the last screen stays, and the result lines of the command are printed under it.
+- **The lines are in a file.** While the panel is up, the lines of this section are not printed. Every session writes them to `console.log` in its session folder, with the panel and without it. A line under the last screen gives the path.
+- **It needs `-q --console=plain`,** because Gradle passes a screen that is drawn in place on only with these two flags. Without them the session prints its lines, and one line that names the flags. The terminal must be 110 columns wide, and 30 lines show everything.
+- **Not for a file or a CI log.** A session whose output is not a terminal is started without the two flags.
 
 The panel is explained in [docs/7-live-progress.md, section 7.12](docs/7-live-progress.md#712-the-live-panel).
 
@@ -164,7 +163,7 @@ Then add `-Preplay.source=jdbc -Preplay.warehouse.url=jdbc:mysql://<host>:<port>
 ```
 ~/replay-data/                                     recorded data and results, outside any repository
   store/<agent>/<yyyyMMdd>/<HH>/                   runs.jsonl.gz, runs.idx, manifest.json     one pack per hour
-  sessions/<session>/                              session.json, resources.csv, units/<hour>/...
+  sessions/<session>/                              session.json, resources.csv, console.log, units/<hour>/...
 
 <agent-module>/build/reports/replay/<session>/     report.html, report.md, report.json, gaps.json
 ```
@@ -177,13 +176,13 @@ Then add `-Preplay.source=jdbc -Preplay.warehouse.url=jdbc:mysql://<host>:<port>
 ```
 engine-standin/                  stand-ins for the engine types (replay.engine)
 replay-framework/                the framework (see docs/4-code-design.md, section 4.3, for the packages)
-gradle/replay-tasks.gradle.kts   the eight replay commands, for an agent module to apply
+gradle/replay-tasks.gradle.kts   the seven replay commands, for an agent module to apply
 docs/                            the requirements and the design
 ```
 
 ## Status
 
-Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R16, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, live progress on the console and on a live panel, cleanup and eviction, the JDBC source, and eight commands. `./gradlew build` runs 650 specs on this branch. One of them replays a small test agent end to end, worker JVMs included. The sample agent, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
+Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R16, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, live progress as lines and as a live panel, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 651 specs on this branch. One of them replays a small test agent end to end, worker JVMs included. The sample agent, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
 
 What is not proven:
 

@@ -69,7 +69,7 @@ Sync and replay overlap in time: an hour is replayed as soon as its pack is read
 - **One child JVM per unit step.** A worker that runs out of memory or meets a corrupt file exits alone. The scheduler marks that hour failed and continues (R12).
 - **The scheduler only reads files and the exit code** of each worker: `unit.json` when the worker has ended, and its progress file while it runs. Workers never talk to each other.
 - **Progress goes through a file (R16).** A worker writes a few counts to its progress file every 2 s. The scheduler reads the files of the running workers on a timer and prints the progress lines. The design, with the options that were considered, is [7-live-progress.md](7-live-progress.md).
-- **The same progress as one screen (R16).** Every 2 s the scheduler also writes the live panel: one screen of plain text, in the file `panel.txt` of the session. The command `replayWatch` shows this file in a second terminal and draws it again in place. It only reads the file, so a session runs the same with a viewer and without one ([7-live-progress.md, section 7.12](7-live-progress.md#712-the-live-panel)).
+- **The same progress as one screen (R16).** A session that is started with `./gradlew -q --console=plain` shows the live panel: every second the scheduler draws one screen of plain text, in place, on the terminal of the session. Its lines then go only to the file `console.log` of the session, which every session writes. Without the two flags the scheduler prints the lines ([7-live-progress.md, section 7.12](7-live-progress.md#712-the-live-panel)).
 - **Every JVM has a fixed heap of at most 1 GB** (N3). Heap dumps are switched off and refused (S4).
 - **Workers replay runs one at a time.** Fakes then always know which recorded run is current, with no thread tricks. Parallelism comes from several worker JVMs.
 
@@ -96,7 +96,7 @@ Reports live next to the code, under the **report root**. Default: `build/report
           unit.json                     written last: status, counts, timings, peak heap
           sync.log, replay.log          the output of the two worker JVMs of this hour
       resources.csv                     heap, process memory and disk over time
-      panel.txt                         the screen of the live panel, replaced every 2 s (R16)
+      console.log                       every line that the session printed, or would have printed under the live panel (R16)
 
 <report root>/<session id>/             next to the code, in a folder that git ignores
       report.json, report.md, report.html, gaps.json
@@ -297,7 +297,7 @@ Store size is `raw bytes / compression ratio`:
 | How often a worker writes its progress file | `replay.progress.workerIntervalMs` | none | 2000 |
 | Silence after which an hour is stalled (R16) | `replay.progress.stalledAfterSeconds` | `-Preplay.stalledAfterSeconds` | 120 |
 | Share of the usual speed under which an hour is slow | `replay.progress.slowBelow` | none | 0.5 |
-| How often the scheduler writes the live panel (R16) | `replay.progress.panelIntervalMs` | none | 2000. 0 writes no panel |
+| How often the scheduler draws the live panel, for a session that is started with `-q --console=plain` (R16) | `replay.progress.panelIntervalMs` | none | 1000. 0 draws no panel |
 
 The N2 cap is enforced in one place: the scheduler starts at most that many sync workers, and each worker has exactly one connection.
 
@@ -356,7 +356,6 @@ The coverage verdict is a pure function:
 | `replayReport` | Rebuild the reports of a session without replaying. |
 | `replayProbe` | Measure the warehouse: the time of a fetch batch at several sizes, with one stream. |
 | `replayClean` | Delete sessions, packs or everything, on request. |
-| `replayWatch` | Show the session that runs on one screen, in a second terminal (R16). It needs `./gradlew -q --console=plain`. |
 
 All options are `-Preplay.<name>=...`.
 
@@ -393,7 +392,7 @@ The requirements themselves are in [0-requirements.md](0-requirements.md).
 | R13 | Resource evidence | The scheduler samples its heap, the summed RSS of all JVMs and disk use every 5 s. Workers sample their heap every 2 s. Shown as inline SVG charts. |
 | R14 | Pre-checks | Before any pull: every hour has data, free disk covers the projected store growth plus staging plus 20%. |
 | R15 | Cleanup | No raw rows on disk. Staging removed on every outcome and on interrupt. 7-day sweep. `replayClean`. |
-| R16 | Live progress | A progress file per worker, read by the scheduler on a timer. Every 30 s a totals line and a line with a bar for every hour in flight, a line when an hour is pulled, a warning when an hour sends nothing for 2 minutes. The same on one screen in a second terminal: the scheduler writes `panel.txt` every 2 s, and `replayWatch` shows it (2.4, [7-live-progress.md](7-live-progress.md)). |
+| R16 | Live progress | A progress file per worker, read by the scheduler on a timer. Every 30 s a totals line and a line with a bar for every hour in flight, a line when an hour is pulled, a warning when an hour sends nothing for 2 minutes. The same on one screen, on the terminal of the session, when it is started with `./gradlew -q --console=plain`: the scheduler draws the live panel every second, and the lines go to `console.log` (2.4, [7-live-progress.md](7-live-progress.md)). |
 | N1 | Speed | Pull once, larger batches, more replay workers, replay while syncing (2.9). |
 | N2 | Warehouse load | One setting, enforced by the scheduler (2.11). |
 | N3 | Memory | Fixed 1 GB heap per JVM, streaming everywhere (2.10). |
