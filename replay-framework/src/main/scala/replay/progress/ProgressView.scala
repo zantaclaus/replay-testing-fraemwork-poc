@@ -76,6 +76,8 @@ final case class HourView(
     hour: HourId,
     phase: String,
     percent: Int,
+    runsDone: Long,
+    runsTotal: Long,
     state: HourState
 )
 
@@ -149,9 +151,13 @@ class ProgressView @Inject() (replaySettings: ReplaySettings) {
 
     val workNow = worked.map(done => work(stage = stage, done = done)).sum +
       tracked.flatMap(_.track.progress).map(progress => work(stage = stage, progress = progress)).sum
-    val before =
-      if (history.samples.isEmpty) startedAtMs.map(at => WorkSample(atMs = at, work = 0L)).toVector
-      else history.samples
+    // A stage rests while none of its hours is in flight: a replay that waits for the pull does. A speed that looks
+    // back over a rest would be far too low. So when the stage starts, or works again, the look back begins there,
+    // with the work the stage had.
+    val rests = reading.inFlight.isEmpty
+    val before = history.startedAtMs.fold(
+      startedAtMs.map(at => WorkSample(atMs = at, work = history.samples.lastOption.fold(0L)(_.work))).toVector
+    )(_ => history.samples)
     val now = WorkSample(atMs = reading.atMs, work = workNow)
     val windowStart = before.filter(_.atMs <= reading.atMs - SpeedWindowMs).lastOption.orElse(before.headOption)
     val windowRate = windowStart.fold(0.0)(from => rate(from = from, to = now))
@@ -192,15 +198,51 @@ class ProgressView @Inject() (replaySettings: ReplaySettings) {
       runsPerSecond = runsPerSecond,
       secondsLeft = secondsLeft,
       stalledHours = stalledHours,
-      inFlight = tracked.map(hour => hourView(stage = stage, hour = hour, usual = usual, atMs = reading.atMs)),
+      inFlight = tracked.map { hour =>
+        hourView(hour = hour, state = hourState(stage = stage, hour = hour, usual = usual, atMs = reading.atMs))
+      },
       events = tracked.flatMap(_.event)
     )
     val after = StageHistory(
-      startedAtMs = startedAtMs,
-      samples = startedAtMs.fold(Vector.empty[WorkSample])(_ => recent(samples = before :+ now, atMs = reading.atMs)),
+      startedAtMs = startedAtMs.filterNot(_ => rests),
+      samples = if (rests) Vector(now) else recent(samples = before :+ now, atMs = reading.atMs),
       hours = tracked.map(hour => hour.reading.hour -> hour.track).toMap
     )
     after -> view
+  }
+
+  // The panel is drawn more often than the lines are printed. Between two reads of `next` it shows the counts of
+  // now, with the speeds, the time left and the state of every hour as the last of those reads left them: they need
+  // its look back. Nothing is remembered here, so the silence of an hour is still counted in the reads of `next`.
+  def refresh(last: Option[StageView], reading: StageReading): StageView = {
+    val known = last.fold(Vector.empty[HourView])(_.inFlight)
+    val inFlight = reading.inFlight.sortBy(_.hour).map { hour =>
+      val before = known.find(_.hour == hour.hour)
+      val counted = Tracked(
+        reading = hour,
+        track = HourTrack(progress = hour.progress, silentReads = 0, stalled = false),
+        event = None
+      )
+      // A read that finds no file keeps what the screen showed of the hour before.
+      before.filter(_ => hour.progress.isEmpty).getOrElse(
+        hourView(hour = counted, state = before.fold[HourState](HourState.Normal)(_.state))
+      )
+    }
+    StageView(
+      stage = reading.stage,
+      hoursDone = reading.done.size,
+      hoursTotal = reading.hoursTotal,
+      hoursFailed = reading.hoursFailed,
+      runsDone = reading.done.map(_.runs).sum + inFlight.map(_.runsDone).sum,
+      runsTotal = reading.runsTotal,
+      bytes = reading.done.map(_.bytes).sum + reading.inFlight.flatMap(_.progress).map(_.bytes).sum,
+      bytesPerSecond = last.fold(0.0)(_.bytesPerSecond),
+      runsPerSecond = last.flatMap(_.runsPerSecond),
+      secondsLeft = last.flatMap(_.secondsLeft),
+      stalledHours = inFlight.map(_.state).collect { case stalled: HourState.Stalled => stalled }.size,
+      inFlight = inFlight,
+      events = Vector.empty
+    )
   }
 
   // A read is silent when the worker wrote its file again and counted nothing new, or when it writes no more.
@@ -284,15 +326,17 @@ class ProgressView @Inject() (replaySettings: ReplaySettings) {
   }
 
   // An hour shows one word: the first that applies of stalled, quiet and slow.
-  private def hourView(stage: Stage, hour: Tracked, usual: Option[Double], atMs: Long): HourView = {
+  private def hourState(stage: Stage, hour: Tracked, usual: Option[Double], atMs: Long): HourState = {
     val silentMs = hour.track.silentReads * readIntervalMs
     val slow = longInFlight(hour = hour, atMs = atMs) &&
       usual.exists(speed => hourSpeed(stage = stage, hour = hour, atMs = atMs) < settings.slowBelow * speed)
-    val state =
-      if (hour.track.stalled) HourState.Stalled(silentMs)
-      else if (hour.track.silentReads > 0) HourState.Quiet(silentMs)
-      else if (slow) HourState.Slow
-      else HourState.Normal
+    if (hour.track.stalled) HourState.Stalled(silentMs)
+    else if (hour.track.silentReads > 0) HourState.Quiet(silentMs)
+    else if (slow) HourState.Slow
+    else HourState.Normal
+  }
+
+  private def hourView(hour: Tracked, state: HourState): HourView = {
     // Shares are rounded down, and an hour never shows 100% before it is done.
     val percent =
       if (hour.runsTotal > 0) math.min(MaxPercentInFlight.toLong, hour.runsDone * 100 / hour.runsTotal).toInt else 0
@@ -300,6 +344,8 @@ class ProgressView @Inject() (replaySettings: ReplaySettings) {
       hour = hour.reading.hour,
       phase = hour.track.progress.fold(UnitProgress.Starting)(_.phase),
       percent = percent,
+      runsDone = hour.runsDone,
+      runsTotal = hour.runsTotal,
       state = state
     )
   }

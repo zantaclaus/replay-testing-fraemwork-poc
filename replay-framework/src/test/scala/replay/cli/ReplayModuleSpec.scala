@@ -2,6 +2,7 @@ package replay.cli
 
 import com.google.inject.Guice
 import java.nio.file.Files
+import java.time.Clock
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import replay.TestSettings
@@ -39,6 +40,13 @@ class ReplayModuleSpec extends AsyncWordSpec with Matchers {
       injector.getInstance(classOf[ReplayOptions]) should be theSameInstanceAs options
     }
 
+    "give the time of now in the production zone" in {
+      val clock = injector.getInstance(classOf[Clock])
+
+      clock.getZone shouldBe settings.productionZone
+      math.abs(clock.millis() - System.currentTimeMillis()) should be < 60000L
+    }
+
     "read recorded runs from the stand-in warehouse unless the settings name another source" in {
       injector.getInstance(classOf[RunSource]) shouldBe a[SyntheticRunSource]
     }
@@ -64,6 +72,7 @@ class ReplayModuleSpec extends AsyncWordSpec with Matchers {
         classOf[ReplayReportCommand],
         classOf[ReplayProbeCommand],
         classOf[ReplayCleanCommand],
+        classOf[ReplayWatchCommand],
         classOf[UnitWorkerCommand]
       )
 

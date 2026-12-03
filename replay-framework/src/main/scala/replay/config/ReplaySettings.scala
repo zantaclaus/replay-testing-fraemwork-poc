@@ -35,7 +35,8 @@ final case class ProgressSettings(
     intervalSeconds: Int,
     workerIntervalMs: Long,
     stalledAfterSeconds: Int,
-    slowBelow: Double
+    slowBelow: Double,
+    panelIntervalMs: Long
 ) {
   // With the progress lines turned off (0), the files are still read, to find a stalled hour.
   def readIntervalSeconds: Int = if (intervalSeconds > 0) intervalSeconds else ProgressSettings.ReadSecondsWithoutLines
@@ -130,7 +131,8 @@ object ReplaySettings {
         intervalSeconds = config.getInt("progress.intervalSeconds"),
         workerIntervalMs = config.getLong("progress.workerIntervalMs"),
         stalledAfterSeconds = config.getInt("progress.stalledAfterSeconds"),
-        slowBelow = config.getDouble("progress.slowBelow")
+        slowBelow = config.getDouble("progress.slowBelow"),
+        panelIntervalMs = config.getLong("progress.panelIntervalMs")
       ),
       warehouse = WarehouseSettings(
         url = config.getString("warehouse.url"),
@@ -201,7 +203,8 @@ object ReplaySettings {
       ),
       Some("replay.progress.slowBelow must be between 0 and 1").filter(_ =>
         settings.progress.slowBelow < 0 || settings.progress.slowBelow > 1
-      )
+      ),
+      Some("replay.progress.panelIntervalMs must be at least 0").filter(_ => settings.progress.panelIntervalMs < 0)
     ).flatten
     if (problems.isEmpty) Right(settings) else Left(ReplayError.Setup(problems.mkString("; ")))
   }

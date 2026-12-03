@@ -34,6 +34,11 @@ object ReplayCleanMain {
     Bootstrap.exit(arguments = arguments, command = classOf[ReplayCleanCommand])
 }
 
+object ReplayWatchMain {
+  def main(arguments: Array[String]): Unit =
+    Bootstrap.exit(arguments = arguments, command = classOf[ReplayWatchCommand])
+}
+
 object UnitWorkerMain {
   def main(arguments: Array[String]): Unit = Bootstrap.exit(arguments = arguments, command = classOf[UnitWorkerCommand])
 }

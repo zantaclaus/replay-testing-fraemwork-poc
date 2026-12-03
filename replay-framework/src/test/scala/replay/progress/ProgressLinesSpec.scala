@@ -18,7 +18,14 @@ class ProgressLinesSpec extends AnyWordSpec with Matchers {
   private def hour(key: String): HourId = HourId.parse(key).toOption.get
 
   private def inFlight(key: String, percent: Int, state: HourState): HourView =
-    HourView(hour = hour(key), phase = UnitProgress.Pulling, percent = percent, state = state)
+    HourView(
+      hour = hour(key),
+      phase = UnitProgress.Pulling,
+      percent = percent,
+      runsDone = percent * 200L,
+      runsTotal = 20000L,
+      state = state
+    )
 
   private def gb(size: Double): Long = math.round(size * BytesPerGb)
 
@@ -181,10 +188,10 @@ class ProgressLinesSpec extends AnyWordSpec with Matchers {
     "show the phase instead of the share while an hour starts or finishes" in {
       val phases = pulling.copy(inFlight =
         Vector(
-          HourView(hour = hour("2026112716"), phase = "starting", percent = 0, state = HourState.Normal),
-          HourView(hour = hour("2026112717"), phase = "starting", percent = 0, state = HourState.Quiet(30000L)),
-          HourView(hour = hour("2026112718"), phase = "finishing", percent = 99, state = HourState.Normal),
-          HourView(hour = hour("2026112719"), phase = "replaying", percent = 7, state = HourState.Normal)
+          inFlight(key = "2026112716", percent = 0, state = HourState.Normal).copy(phase = "starting"),
+          inFlight(key = "2026112717", percent = 0, state = HourState.Quiet(30000L)).copy(phase = "starting"),
+          inFlight(key = "2026112718", percent = 99, state = HourState.Normal).copy(phase = "finishing"),
+          inFlight(key = "2026112719", percent = 7, state = HourState.Normal).copy(phase = "replaying")
         )
       )
 
@@ -241,6 +248,60 @@ class ProgressLinesSpec extends AnyWordSpec with Matchers {
     "say how far the count of the pre-check is" in {
       lines.counting(hoursCounted = 112, hoursTotal = 295, runs = 1974300L) shouldBe
         "pre-checks  counting runs · 112 of 295 hours · 1,974,300 runs so far"
+    }
+
+    "say how to start the live panel" in {
+      lines.livePanel("./gradlew -q --console=plain :sample-agent:replayWatch -Preplay.agent=sample") shouldBe
+        "live panel  ./gradlew -q --console=plain :sample-agent:replayWatch -Preplay.agent=sample"
+    }
+
+    "give the parts of the totals one by one, for the panel" in {
+      lines.counts(pulling) shouldBe Vector("2 of 8 hours", "48,485 of 155,622 runs (31%)", "11.6 GB of rows")
+      lines.counts(replaying.copy(hoursFailed = 1)) shouldBe
+        Vector("5 of 8 hours", "1 failed", "105,254 of 155,622 runs (67%)")
+      lines.speeds(pulling) shouldBe Vector("224 runs/s", "40 MB/s")
+      lines.speeds(pulling.copy(runsPerSecond = None)) shouldBe Vector("40 MB/s")
+      lines.speeds(replaying) shouldBe Vector("282 runs/s")
+      lines.speeds(replaying.copy(runsPerSecond = None)) shouldBe Vector.empty
+      lines.timeLeft(pulling) shouldBe "about 8 min left"
+      lines.timeLeft(pulling.copy(secondsLeft = Some(15780L), stalledHours = 2)) shouldBe
+        "about 4 h 23 min left (2 hours stalled)"
+    }
+
+    "give the share of a stage rounded down, and never above 100" in {
+      lines.percent(pulling) shouldBe 31
+      lines.percent(pulling.copy(runsDone = 155621L)) shouldBe 99
+      lines.percent(pulling.copy(runsDone = 160000L)) shouldBe 100
+      lines.percent(pulling.copy(runsDone = 0L, runsTotal = 0L)) shouldBe 0
+    }
+
+    "draw a bar of 20 places that is rounded down, and write a share as wide for every number" in {
+      lines.bar(0) shouldBe "[....................]"
+      lines.bar(4) shouldBe "[....................]"
+      lines.bar(48) shouldBe "[#########...........]"
+      lines.bar(100) shouldBe "[####################]"
+      lines.share(7) shouldBe "  7%"
+      lines.share(100) shouldBe "100%"
+      lines.share(inFlight(key = "2026112716", percent = 48, state = HourState.Normal)) shouldBe " 48%"
+      lines.share(
+        inFlight(key = "2026112716", percent = 99, state = HourState.Normal).copy(phase = "finishing")
+      ) shouldBe "finishing"
+    }
+
+    "give the one word of an hour that is not normal" in {
+      Vector(HourState.Normal, HourState.Slow, HourState.Quiet(30000L), HourState.Stalled(120000L)).map { state =>
+        lines.state(inFlight(key = "2026112716", percent = 48, state = state))
+      } shouldBe Vector(None, Some("slow"), Some("quiet 30 s"), Some("STALLED 2m 00s"))
+    }
+
+    "write a time span in seconds, in minutes or in hours" in {
+      Vector(0L, 45000L, 198000L, 3900000L).map(lines.duration) shouldBe Vector("0 s", "45 s", "3m 18s", "1h 05m")
+    }
+
+    "put the label of a line in the column that every line of the tool has" in {
+      lines.labelled(label = "changes", parts = Vector("none yet")) shouldBe "changes     none yet"
+      lines.labelled(label = "", parts = Vector("4 of 8 hours", "23.2 GB of rows")) shouldBe
+        "            4 of 8 hours · 23.2 GB of rows"
     }
 
     "write the same lines on a machine that is set to another language" in {

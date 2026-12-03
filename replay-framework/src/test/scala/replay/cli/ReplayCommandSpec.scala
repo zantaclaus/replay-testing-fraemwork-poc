@@ -186,6 +186,22 @@ class ReplayCommandSpec extends AnyWordSpec with Matchers {
       hours.map { hour =>
         position(s"hour ${hour.key} pulled (") < position(s"hour ${hour.key} done (")
       } shouldBe Vector(true, true)
+      // The live panel: the console says first how to start it, and the session folder holds its last screen.
+      val screen = Using.resource(Files.list(ownRoot.resolve("sessions"))) { sessions =>
+        sessions.iterator().asScala.map(_.resolve("panel.txt")).flatMap(file => Files.readAllLines(file).asScala).toVector
+      }
+      text.head shouldBe
+        s"live panel  ./gradlew -q --console=plain replayWatch -Preplay.agent=fixture -Preplay.dataRoot=$ownRoot"
+      screen.map(_.take(47)).filter(line => line.startsWith("pulling") || line.startsWith("replaying")) shouldBe Vector(
+        "pulling     [####################] 100%   done",
+        "replaying   [####################] 100%   done"
+      )
+      screen.dropRight(2).takeRight(3) shouldBe Vector(
+        "hours       00     06     12     18",
+        "20261127" + " " * 14 + "##",
+        "            # replayed   r replaying   = in the store   p pulling   . waiting   ! stalled   x failed"
+      )
+      screen.last should startWith("ended       ")
     }
 
     "refuse to resume a session that does not exist" in {

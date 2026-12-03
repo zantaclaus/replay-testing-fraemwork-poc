@@ -156,6 +156,25 @@ class ReplaySyncCommandSpec extends AnyWordSpec with Matchers {
       lines.map(_._2).filter(_.contains(" pulled (")).map(_.takeWhile(_ != '·').trim).toSet shouldBe
         Set(s"hour ${quiet.key} pulled (2/2)", s"hour ${quiet.next.key} pulled (1/2)")
       lines.map(_._2.take(12)).toSet should contain allOf ("pulling     ", "in flight   ")
+      // The live panel: the console says first how to start it, and the session folder holds its last screen.
+      val total = runs + SyntheticRunSource.runsIn(hour = quiet.next, replaySettings = settings)
+      val screen = children(ownRoot.resolve("sessions")).map(_.resolve("panel.txt")).flatMap { file =>
+        Files.readAllLines(file).asScala.toVector
+      }
+      lines.head shouldBe Level.INFO ->
+        s"live panel  ./gradlew -q --console=plain replayWatch -Preplay.agent=fixture -Preplay.dataRoot=$ownRoot"
+      screen.head should startWith(s"session sync-")
+      screen.head should include(s" · ${quiet.key} to ${quiet.next.next.key} (2 hours) ")
+      screen.slice(2, 4) shouldBe Vector(
+        "pulling     [####################] 100%   done",
+        s"            2 of 2 hours · $total of $total runs (100%) · 0.0 GB of rows"
+      )
+      screen.dropRight(2).takeRight(3) shouldBe Vector(
+        "hours       00     06     12     18",
+        "20261127" + " " * 14 + "##",
+        "            # in the store   p pulling   . waiting   ! stalled   x failed"
+      )
+      screen.last should startWith("ended       ")
       Vector(quiet, quiet.next).map { pulled =>
         Files.isRegularFile(
           ownRoot.resolve("store").resolve("fixture").resolve(pulled.datadate).resolve(pulled.key.drop(8))

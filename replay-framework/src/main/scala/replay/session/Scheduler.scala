@@ -41,8 +41,10 @@ class Scheduler @Inject() (
 ) extends Logging {
 
   // Only the sync half: every hour that is not in the store yet is pulled, at most maxConcurrentQueries at once.
+  // The window has every hour of the command, also those in the store: the panel shows them all.
   def syncOnly(
       session: String,
+      window: Vector[HourId],
       hours: Vector[HourId],
       expectedRuns: Map[HourId, Long],
       replayOptions: ReplayOptions
@@ -51,6 +53,7 @@ class Scheduler @Inject() (
     val syncQueue = ExecutionContext.fromExecutor(syncPool)
     progressReporter.start(
       session = session,
+      window = window,
       toPull = runsToPull(hours = hours, expectedRuns = expectedRuns),
       toReplay = Map.empty
     )
@@ -85,6 +88,7 @@ class Scheduler @Inject() (
     }.toMap
     progressReporter.start(
       session = session,
+      window = hours,
       toPull = runsToPull(hours = hours, expectedRuns = expectedRuns),
       toReplay = hours.map { hour =>
         hour -> finished.get(hour).fold(runsToReplay(hour = hour, session = session, expectedRuns = expectedRuns))(

@@ -185,7 +185,7 @@ class ReplayCommand @Inject() (
           agent = replayAdapter.name,
           hours = hours.map(_.key),
           fingerprint = current,
-          options = replayOptions.values ++ earlier.map(saved => "runsOf" -> saved.session),
+          options = replayOptions.fromEngineer ++ earlier.map(saved => "runsOf" -> saved.session),
           startedAt = LocalDateTime.now(replaySettings.productionZone).toString
         )
     }

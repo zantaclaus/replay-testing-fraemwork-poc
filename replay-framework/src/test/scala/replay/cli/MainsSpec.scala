@@ -43,6 +43,7 @@ class MainsSpec extends AnyWordSpec with Matchers {
     "ReplayReportMain" -> Seq.empty,
     "ReplayProbeMain" -> Seq("--hour=2026112722", "--batchSizes=none"),
     "ReplayCleanMain" -> Seq("--session=../outside"),
+    "ReplayWatchMain" -> Seq("--gradleConsole=Rich", "--gradleLogLevel=QUIET", "--gradleProject=:agent"),
     "UnitWorkerMain" -> Seq("--step=paint", "--session=mains-spec", "--hour=2026112722")
   )
 
@@ -118,6 +119,15 @@ class MainsSpec extends AnyWordSpec with Matchers {
 
     "end ReplayCleanMain with the setup code when the session id is not a folder name" in {
       ended("ReplayCleanMain") shouldBe Ended(exitCode = 10, lastLine = "SETUP: '../outside' is not a session id")
+    }
+
+    "end ReplayWatchMain with the setup code when Gradle would not pass its screen on" in {
+      ended("ReplayWatchMain") shouldBe Ended(
+        exitCode = 10,
+        lastLine = "SETUP: the live panel is drawn in place, and Gradle passes that on only in its quiet mode with " +
+          "the plain console. Start it with: ./gradlew -q --console=plain :agent:replayWatch " +
+          s"-Preplay.agent=fixture -Preplay.dataRoot=$dataRoot"
+      )
     }
 
     "end UnitWorkerMain with the setup code when the step is unknown" in {

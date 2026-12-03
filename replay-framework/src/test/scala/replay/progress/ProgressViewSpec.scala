@@ -144,17 +144,45 @@ class ProgressViewSpec extends AnyWordSpec with Matchers {
         stalledHours = 0,
         inFlight = Vector(
           // Shares are rounded down, an hour that has not reported is starting, and no hour shows 100%.
-          HourView(hour = second, phase = "pulling", percent = 98, state = HourState.Normal),
-          HourView(hour = third, phase = "starting", percent = 0, state = HourState.Normal),
-          HourView(hour = fourth, phase = "finishing", percent = 99, state = HourState.Normal)
+          HourView(
+            hour = second,
+            phase = "pulling",
+            percent = 98,
+            runsDone = 12000L,
+            runsTotal = 12231L,
+            state = HourState.Normal
+          ),
+          HourView(
+            hour = third,
+            phase = "starting",
+            percent = 0,
+            runsDone = 0L,
+            runsTotal = 16000L,
+            state = HourState.Normal
+          ),
+          HourView(
+            hour = fourth,
+            phase = "finishing",
+            percent = 99,
+            runsDone = 20000L,
+            runsTotal = 20000L,
+            state = HourState.Normal
+          )
         ),
         events = Vector.empty
       )
     }
 
     "show nothing but the plan before the first worker of the stage starts" in {
+      // The stage rests, and the history keeps the work it has at this read: none.
+      val resting = StageHistory(
+        startedAtMs = None,
+        samples = Vector(WorkSample(atMs = at(5), work = 0L)),
+        hours = Map.empty
+      )
+
       progressView.next(history = StageHistory.empty, reading = pull(at(5))) shouldBe (
-        StageHistory.empty -> StageView(
+        resting -> StageView(
           stage = Stage.Pull,
           hoursDone = 0,
           hoursTotal = 8,
@@ -309,7 +337,11 @@ class ProgressViewSpec extends AnyWordSpec with Matchers {
         HourState.Quiet(60000L),
         HourState.Quiet(90000L),
         HourState.Stalled(120000L)
-      ).map(state => Vector(HourView(hour = first, phase = "starting", percent = 0, state = state)))
+      ).map { state =>
+        Vector(
+          HourView(hour = first, phase = "starting", percent = 0, runsDone = 0L, runsTotal = 10000L, state = state)
+        )
+      }
       seen.last.events shouldBe Vector(
         HourStalled(
           stage = Stage.Pull,
@@ -546,7 +578,16 @@ class ProgressViewSpec extends AnyWordSpec with Matchers {
           runsPerSecond = None,
           secondsLeft = None,
           stalledHours = 0,
-          inFlight = Vector(HourView(hour = second, phase = "replaying", percent = 5, state = HourState.Normal)),
+          inFlight = Vector(
+            HourView(
+              hour = second,
+              phase = "replaying",
+              percent = 5,
+              runsDone = 100L,
+              runsTotal = 2000L,
+              state = HourState.Normal
+            )
+          ),
           events = Vector.empty
         ),
         StageView(
@@ -561,9 +602,88 @@ class ProgressViewSpec extends AnyWordSpec with Matchers {
           runsPerSecond = Some(20.0),
           secondsLeft = Some(100L),
           stalledHours = 0,
-          inFlight = Vector(HourView(hour = second, phase = "replaying", percent = 35, state = HourState.Normal)),
+          inFlight = Vector(
+            HourView(
+              hour = second,
+              phase = "replaying",
+              percent = 35,
+              runsDone = 700L,
+              runsTotal = 2000L,
+              state = HourState.Normal
+            )
+          ),
           events = Vector.empty
         )
+      )
+    }
+
+    "measure the speed anew when a stage works again after a rest, and not over the rest" in {
+      // A replay of four hours. The first has 12,000 runs, and it is replayed before the second is pulled.
+      def reading(seconds: Long, done: Vector[HourDone], waiting: Long, inFlight: Vector[HourReading]): StageReading =
+        StageReading(
+          stage = Stage.Replay,
+          atMs = at(seconds),
+          hoursTotal = 4,
+          hoursFailed = 0,
+          runsTotal = 42000L,
+          runsWaiting = waiting,
+          done = done,
+          inFlight = inFlight
+        )
+      def worker(hour: HourId, started: Long, seconds: Long, runsTotal: Long, runsDone: Long): HourReading =
+        HourReading(
+          hour = hour,
+          startedAtMs = at(started),
+          expectedRuns = runsTotal,
+          progress =
+            Some(replaying(hour = hour, writtenAt = at(seconds - 1), runsTotal = runsTotal, runsDone = runsDone))
+        )
+      val replayed = Vector(HourDone(hour = first, runs = 12000L, bytes = 0L, workMs = 55000L))
+      val readings = Vector(
+        reading(
+          seconds = 30,
+          done = Vector.empty,
+          waiting = 30000L,
+          inFlight = Vector(worker(hour = first, started = 0, seconds = 30, runsTotal = 12000L, runsDone = 3000L))
+        ),
+        // The first hour is replayed, and the replay waits for the pull of the second for 3 minutes.
+        reading(seconds = 60, done = replayed, waiting = 30000L, inFlight = Vector.empty),
+        reading(seconds = 90, done = replayed, waiting = 30000L, inFlight = Vector.empty),
+        reading(seconds = 240, done = replayed, waiting = 30000L, inFlight = Vector.empty),
+        // The worker of the second hour starts at 250 s.
+        reading(
+          seconds = 270,
+          done = replayed,
+          waiting = 20000L,
+          inFlight = Vector(worker(hour = second, started = 250, seconds = 270, runsTotal = 10000L, runsDone = 1000L))
+        ),
+        reading(
+          seconds = 300,
+          done = replayed,
+          waiting = 20000L,
+          inFlight = Vector(worker(hour = second, started = 250, seconds = 300, runsTotal = 10000L, runsDone = 6000L))
+        )
+      )
+
+      // 300 s: 6,000 runs in the 50 s since the worker started is 120 runs/s, and 24,000 runs are left. Measured
+      // over the last 2 minutes, with the rest in them, it would be 50 runs/s and 8 minutes.
+      views(progressView = progressView, readings = readings).map(view =>
+        view.runsPerSecond -> view.secondsLeft
+      ) shouldBe Vector(
+        Some(100.0) -> Some(390L),
+        Some(200.0) -> Some(150L),
+        None -> None,
+        None -> None,
+        None -> None,
+        Some(120.0) -> Some(200L)
+      )
+      // At rest the history keeps one sample: the work that the stage has.
+      readings.take(4).foldLeft(StageHistory.empty) { (soFar, read) =>
+        progressView.next(history = soFar, reading = read)._1
+      } shouldBe StageHistory(
+        startedAtMs = None,
+        samples = Vector(WorkSample(atMs = at(240), work = 12000L)),
+        hours = Map.empty
       )
     }
 
@@ -593,6 +713,174 @@ class ProgressViewSpec extends AnyWordSpec with Matchers {
       // The last read was at 605 s. The samples of the last 2 minutes stay, and the one before them to measure from.
       history.samples.map(_.atMs) shouldBe Vector(485L, 515L, 545L, 575L, 605L).map(at)
       history.hours.keySet shouldBe Set(first)
+    }
+
+    "refresh the counts between two reads, and keep the speeds, the time left and the states of the last read" in {
+      // The last read, at 60 s: one hour is pulled, the second is quiet, and the third has just begun.
+      val last = StageView(
+        stage = Stage.Pull,
+        hoursDone = 1,
+        hoursTotal = 8,
+        hoursFailed = 0,
+        runsDone = 14000L,
+        runsTotal = 155622L,
+        bytes = 3000000000L,
+        bytesPerSecond = 40000000.0,
+        runsPerSecond = Some(200.0),
+        secondsLeft = Some(708L),
+        stalledHours = 0,
+        inFlight = Vector(
+          HourView(
+            hour = second,
+            phase = "pulling",
+            percent = 32,
+            runsDone = 4000L,
+            runsTotal = 12231L,
+            state = HourState.Quiet(30000L)
+          ),
+          HourView(
+            hour = third,
+            phase = "starting",
+            percent = 0,
+            runsDone = 0L,
+            runsTotal = 16000L,
+            state = HourState.Normal
+          )
+        ),
+        events = Vector.empty
+      )
+      // Six seconds later the second hour has a batch more, the third has pulled its first rows, and a fourth began.
+      val reading = pull(at(66)).copy(
+        runsWaiting = 50000L,
+        done = Vector(HourDone(hour = first, runs = 10000L, bytes = 2000000000L, workMs = 50000L)),
+        inFlight = Vector(
+          HourReading(hour = fourth, startedAtMs = at(64), expectedRuns = 20000L, progress = None),
+          HourReading(
+            hour = third,
+            startedAtMs = at(55),
+            expectedRuns = 16000L,
+            progress =
+              Some(pulling(hour = third, writtenAt = at(65), runsDone = 0L, bytesDone = 0L, bytes = 150000000L))
+          ),
+          HourReading(
+            hour = second,
+            startedAtMs = at(10),
+            expectedRuns = 12231L,
+            progress = Some(
+              pulling(
+                hour = second,
+                writtenAt = at(65),
+                runsDone = 6000L,
+                bytesDone = 1200000000L,
+                bytes = 1300000000L
+              )
+            )
+          )
+        )
+      )
+
+      progressView.refresh(last = Some(last), reading = reading) shouldBe StageView(
+        stage = Stage.Pull,
+        hoursDone = 1,
+        hoursTotal = 8,
+        hoursFailed = 0,
+        runsDone = 16000L,
+        runsTotal = 155622L,
+        bytes = 3450000000L,
+        bytesPerSecond = 40000000.0,
+        runsPerSecond = Some(200.0),
+        secondsLeft = Some(708L),
+        stalledHours = 0,
+        inFlight = Vector(
+          // Whether the hour is still quiet is for the next read to say.
+          HourView(
+            hour = second,
+            phase = "pulling",
+            percent = 49,
+            runsDone = 6000L,
+            runsTotal = 12231L,
+            state = HourState.Quiet(30000L)
+          ),
+          HourView(
+            hour = third,
+            phase = "pulling",
+            percent = 0,
+            runsDone = 0L,
+            runsTotal = 16000L,
+            state = HourState.Normal
+          ),
+          HourView(
+            hour = fourth,
+            phase = "starting",
+            percent = 0,
+            runsDone = 0L,
+            runsTotal = 20000L,
+            state = HourState.Normal
+          )
+        ),
+        events = Vector.empty
+      )
+    }
+
+    "refresh to the counts alone before the first read, with no speed and no time left" in {
+      val reading = oneHour(seconds = 2, progress = written(seconds = 2, runsDone = 0L))
+
+      progressView.refresh(last = None, reading = reading) shouldBe StageView(
+        stage = Stage.Pull,
+        hoursDone = 0,
+        hoursTotal = 8,
+        hoursFailed = 0,
+        runsDone = 0L,
+        runsTotal = 155622L,
+        bytes = 0L,
+        bytesPerSecond = 0.0,
+        runsPerSecond = None,
+        secondsLeft = None,
+        stalledHours = 0,
+        inFlight = Vector(
+          HourView(
+            hour = first,
+            phase = "pulling",
+            percent = 0,
+            runsDone = 0L,
+            runsTotal = 10000L,
+            state = HourState.Normal
+          )
+        ),
+        events = Vector.empty
+      )
+    }
+
+    "keep what the last read showed of an hour whose file cannot be read, and count the stalled hours of now" in {
+      val stalled = HourView(
+        hour = first,
+        phase = "pulling",
+        percent = 40,
+        runsDone = 4000L,
+        runsTotal = 10000L,
+        state = HourState.Stalled(150000L)
+      )
+      val gone = HourView(
+        hour = second,
+        phase = "pulling",
+        percent = 10,
+        runsDone = 1000L,
+        runsTotal = 10000L,
+        state = HourState.Stalled(120000L)
+      )
+      val last = progressView.refresh(last = None, reading = pull(at(300))).copy(
+        runsPerSecond = Some(50.0),
+        secondsLeft = Some(120L),
+        stalledHours = 2,
+        inFlight = Vector(stalled, gone)
+      )
+
+      // The second hour has ended since: one stalled hour is left, and it keeps its numbers without a file.
+      val refreshed = progressView.refresh(last = Some(last), reading = oneHour(seconds = 310, progress = None))
+
+      refreshed.inFlight shouldBe Vector(stalled)
+      refreshed.stalledHours shouldBe 1
+      refreshed.runsDone shouldBe 4000L
     }
   }
 }

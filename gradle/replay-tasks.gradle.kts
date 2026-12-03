@@ -7,6 +7,13 @@
 val replayZone = providers.gradleProperty("replayZone").orElse("UTC")
 val replayOptions = providers.gradlePropertiesPrefixedBy("replay.")
 val testClasspath = the<SourceSetContainer>()["test"].runtimeClasspath
+// Where and how Gradle was started. replayWatch draws in place, which arrives only in quiet mode with the plain
+// console, and a session prints the command that starts replayWatch for its module.
+val gradleStart = listOf(
+    "--gradleProject=${project.path}",
+    "--gradleConsole=${gradle.startParameter.consoleOutput}",
+    "--gradleLogLevel=${gradle.startParameter.logLevel}"
+)
 
 mapOf(
     "replay" to ("replay.cli.ReplayMain" to "Pre-checks, sync what is missing, replay every recorded run, report."),
@@ -15,7 +22,8 @@ mapOf(
     "replaySync" to ("replay.cli.ReplaySyncMain" to "Only fill the local store for a window. Nothing is replayed."),
     "replayReport" to ("replay.cli.ReplayReportMain" to "Write the reports of a session again, without replaying."),
     "replayProbe" to ("replay.cli.ReplayProbeMain" to "Measure how the fetch time depends on the batch size."),
-    "replayClean" to ("replay.cli.ReplayCleanMain" to "Delete old data, or sessions and packs on request.")
+    "replayClean" to ("replay.cli.ReplayCleanMain" to "Delete old data, or sessions and packs on request."),
+    "replayWatch" to ("replay.cli.ReplayWatchMain" to "Show the session that runs on one screen. Needs -q --console=plain.")
 ).forEach { (taskName, mainAndAbout) ->
     tasks.register<JavaExec>(taskName) {
         group = "replay"
@@ -25,7 +33,7 @@ mapOf(
         // N3: fixed heap. S4: no heap dumps. N5: the production time zone.
         jvmArgs("-Xmx1g", "-XX:-HeapDumpOnOutOfMemoryError", "-Duser.timezone=${replayZone.get()}")
         argumentProviders.add(CommandLineArgumentProvider {
-            replayOptions.get().map { (name, value) -> "--${name.removePrefix("replay.")}=$value" }
+            replayOptions.get().map { (name, value) -> "--${name.removePrefix("replay.")}=$value" } + gradleStart
         })
     }
 }

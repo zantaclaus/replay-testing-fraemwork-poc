@@ -169,6 +169,7 @@ class SchedulerSpec extends AnyWordSpec with Matchers with Eventually {
 
       fixture.scheduler.syncOnly(
         session = Session,
+        window = Vector(first.previous, first, second, third, fourth),
         hours = Vector(first, second, third, fourth),
         expectedRuns = Map(second -> 90L, third -> 100L),
         replayOptions = options
@@ -184,7 +185,7 @@ class SchedulerSpec extends AnyWordSpec with Matchers with Eventually {
       )
     }
 
-    "tell the reporter which hours it pulls, how each pull ended, and print a failed pull" in {
+    "tell the reporter the whole window and which hours it pulls, how each pull ended, and print a failed pull" in {
       val fixture = new Fixture(retain = "window")
       val syncFailed = "the sync worker exited with code 1, see sync.log"
       fixture.inStore(first)
@@ -197,15 +198,18 @@ class SchedulerSpec extends AnyWordSpec with Matchers with Eventually {
 
       fixture.scheduler.syncOnly(
         session = Session,
+        window = Vector(first.previous, first, second, third, fourth),
         hours = Vector(first, second, third, fourth),
         expectedRuns = Map(second -> 90L, third -> 100L),
         replayOptions = options
       )
 
-      // The hour that was in the store is not pulled, and an hour that the pre-check did not count has 0 runs.
+      // The window also has an hour that the command does not pull. The hour that is in the store is not pulled
+      // either, and an hour that the pre-check did not count has 0 runs.
       val reported = Mockito.inOrder(fixture.progressReporter)
       reported.verify(fixture.progressReporter).start(
         session = Session,
+        window = Vector(first.previous, first, second, third, fourth),
         toPull = Map(second -> 90L, third -> 100L, fourth -> 0L),
         toReplay = Map.empty
       )
@@ -231,6 +235,7 @@ class SchedulerSpec extends AnyWordSpec with Matchers with Eventually {
 
       fixture.scheduler.syncOnly(
         session = Session,
+        window = Vector(first.previous, first, second, third, fourth),
         hours = Vector(first, second, third, fourth),
         expectedRuns = Map.empty,
         replayOptions = options
@@ -283,6 +288,7 @@ class SchedulerSpec extends AnyWordSpec with Matchers with Eventually {
       val reported = Mockito.inOrder(fixture.progressReporter)
       reported.verify(fixture.progressReporter).start(
         session = Session,
+        window = Vector(first),
         toPull = Map(first -> 75L),
         toReplay = Map(first -> 75L)
       )
@@ -315,6 +321,7 @@ class SchedulerSpec extends AnyWordSpec with Matchers with Eventually {
 
       verify(fixture.progressReporter).start(
         session = Session,
+        window = Vector(first, second),
         toPull = Map.empty,
         toReplay = Map(first -> 80L, second -> 2L)
       )
@@ -421,6 +428,7 @@ class SchedulerSpec extends AnyWordSpec with Matchers with Eventually {
       val reported = Mockito.inOrder(fixture.progressReporter)
       reported.verify(fixture.progressReporter).start(
         session = Session,
+        window = Vector(first, second),
         toPull = Map.empty,
         toReplay = Map(first -> 80L, second -> 80L)
       )

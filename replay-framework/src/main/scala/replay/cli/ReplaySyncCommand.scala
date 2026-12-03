@@ -55,11 +55,15 @@ class ReplaySyncCommand @Inject() (
           EitherT.rightT[Future, ReplayError](log.info("dry run     nothing was pulled"))
         else {
           janitor.makeRoom(bytes = plan.bytesToEvict, keep = hours.toSet)
-          EitherT(Future(pull(toSync = toSync, expectedRuns = plan.runsToSync)))
+          EitherT(Future(pull(hours = hours, toSync = toSync, expectedRuns = plan.runsToSync)))
         }
     } yield ()
 
-  private def pull(toSync: Vector[HourId], expectedRuns: Map[HourId, Long]): Either[ReplayError, Unit] = {
+  private def pull(
+      hours: Vector[HourId],
+      toSync: Vector[HourId],
+      expectedRuns: Map[HourId, Long]
+  ): Either[ReplayError, Unit] = {
     val session = SessionStore.SyncPrefix + sessionStore.newId()
     val started = System.currentTimeMillis()
     janitor.claimStaging(session)
@@ -70,6 +74,7 @@ class ReplaySyncCommand @Inject() (
     }))
     val synced = scheduler.syncOnly(
       session = session,
+      window = hours,
       hours = toSync,
       expectedRuns = expectedRuns,
       replayOptions = replayOptions
