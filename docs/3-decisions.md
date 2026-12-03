@@ -163,6 +163,67 @@ A rule does not search a document. The comparison has already found the differen
 
 **Decision: B.** `*` is one key or index, `**` is any depth, and a pattern covers everything below it. If a rule ever needs a condition on a value, add that as a separate field of the rule.
 
+## D16. How the progress of a worker reaches the console
+
+D16 to D19 belong to the live progress (R16). The whole design, with the lines the console prints, is in [7-live-progress.md](7-live-progress.md).
+
+This is the main decision of the four. The pull runs in a worker JVM, and the console belongs to the scheduler JVM.
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. The scheduler watches the pack that is being built** (the size of the files in staging) | No change in the worker. No new file. | The pack grows once per batch, not per row. In the run of [7-live-progress.md, section 7.1](7-live-progress.md#71-the-problem) it stood still for about 35 seconds, then grew by about 85 MB. Inside a batch, a slow query and a dead one look the same. It shows no rows and no phase. The replay step has nothing similar to watch. |
+| **B. The worker prints progress lines, and the scheduler passes its output on** (the worker inherits the console, or the scheduler reads a pipe) | The smallest change. No delay. | Every text a worker prints would reach the console. That includes an error message of the driver or of a decoder, which can quote recorded data (S2). To be safe the scheduler has to parse the lines and print only what it understands. Then the log text is a protocol. Totals, speed and time left over 4 workers still need one place that adds them up. A pipe also ties the processes together: a scheduler that does not read blocks the worker. |
+| **C. The worker writes a small progress file, and the scheduler reads it on a timer** | It fits what is there: a worker already talks to the scheduler only through files in its unit folder (`unit.json`, `sync-heap.csv`), and it already has a 2 s timer for its heap. The file has a fixed set of number fields, so nothing recorded can get into it (S2). The scheduler reads when it wants to, so a busy scheduler never blocks a worker. A file that stops changing is a signal of its own: the worker JVM itself is stuck. A spec only has to write a file and read lines. The last state of a failed hour stays on disk. | The console is up to 2 s behind the worker. One more file per step in the layout. One small write every 2 s per worker. |
+| **D. A channel between the processes** (a local socket, or JMX) | No delay. Typed. | Ports, a protocol and supervision code. A listening port can raise a firewall prompt on a laptop. It breaks the rule of section 2.4 that a worker talks to nobody. |
+
+**Decision: C.**
+
+## D17. What the console prints, and when
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. A bar that is drawn again in place** | Known from download tools. Uses one line of the screen. | Not possible here. Gradle passes on whole lines from a `JavaExec` task, and it owns the last line of the terminal for its own status. In a file or a CI log every redraw becomes a line. |
+| **B. A line per event:** every batch, every hour | Simple. Nothing to set. | When nothing happens, nothing is printed. That is exactly the case the engineer must be able to see. 14 days are about 3,700 batches. |
+| **C. A block on a timer:** totals, then one line for every hour in flight | Complete. A line of its own has room for a bar, and a column of bars is quick to scan. | With 4 pulls and 8 replays in flight that is up to 13 lines each time. The totals drown. And a change, such as a stalled hour, waits for the next block. |
+| **D. Two kinds of lines.** On a timer: a totals line for the stage the session waits for, and a second line with all hours in flight. At once: a line when something changes (an hour is pulled, fails, stalls, moves again) | The timer lines are the heartbeat: while they come, the tool is alive, and they always say how far, how fast and how long. A change line carries what must not be missed. Two lines per interval. | A row of numbers is harder to scan than a column of bars. A session of many hours prints many heartbeat lines: 120 pairs an hour at 30 s. |
+
+**Decision: the two kinds of lines of D, with the block of C on the timer.** Every 30 seconds, with the first lines after 5 seconds: a totals line for the stage the session waits for, and under it a line with a bar for every hour in flight. At once: a line when something changes. The lines themselves are in [7-live-progress.md, section 7.6](7-live-progress.md#76-what-the-console-shows).
+
+- **Decided in review, after the first test of the code.** The first version of the code was option D as it stands in the table: one line with all hours in flight. A column of bars turned out easier to scan than a row of numbers. The one line is removed, and there is no setting for the style.
+- **The price is more lines.** A heartbeat has one line for the totals and one for every hour in flight. That is up to 5 lines for a pull with 4 queries, and up to 9 for a replay with 8 workers. It is never the 13 lines of option C, because only one stage is shown at a time. The interval is a setting for a session that prints too much.
+- **A bar is plain text.** It has 20 places of `#` and `.` on a whole line, and the line is printed again at every interval. Nothing is drawn again in place, which is what rules out option A.
+- **The stage the session waits for** is the pull while hours remain to pull, and the replay after that. While the pull runs, the replay shows through its `hour ... done` lines, as today.
+- **Every line has a label** (`pulling`, `in flight`, `replaying`), so each line can be read and searched on its own.
+- **Why 30 seconds:** in the source model a batch of 2,000 runs takes 17 to 35 seconds. So nearly every line shows new runs, and the engineer waits half a minute at most to see that the pull is alive.
+
+## D18. How slow and stalled are told apart
+
+Between two batches a pull is silent for a while, and that is normal: the warehouse sends nothing during the fixed cost of a query. The question is how long a silence may last before the tool calls it a problem.
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Fixed limits, one setting each.** Stalled: no new data for 2 minutes. Slow: under half the speed of the other hours of this session | Easy to say and easy to test. The engineer can predict what the tool will call stalled. Nothing is stored. | A fixed limit can be wrong for a warehouse nobody has measured: too short gives a false alarm in a slow office hour. It is only a warning (see D19), and a setting. |
+| **B. Limits from the probe.** `replayProbe` stores the fixed cost it measured, and stalled is a multiple of it | Fits the real warehouse. | A stored result that must exist and be fresh. The fixed cost drifts 2 to 4 times over the day anyway. More to explain. |
+| **C. Limits learned in the session:** a multiple of the gaps seen so far | No setting. | It knows nothing in the first minutes, which is when the engineer watches. Hard to predict and to test. A connection that dies slowly teaches the tool that long gaps are normal. |
+
+**Decision: A.**
+
+Why 2 minutes: the longest normal silence is the fixed cost of a query. In the source model that is 8.3 s for one stream and 17 s for four. The drift over the day makes it 2 to 4 times longer: 35 to 69 seconds. The worst batch seen in production took about 35 seconds as a whole. Two minutes is well above all of these.
+
+## D19. What the tool does about a stalled hour
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Only report it** | Nothing new can go wrong. | A worker with a dead connection waits for ever, and the session never ends. An overnight sync is found in the morning at 335 of 336 hours, still running. |
+| **B. Report it, and stop that worker after a second, longer limit.** The hour fails alone (R12) and the other hours go on. Resume or rerun does it again | The session always ends. A stopped worker takes the path of any failed worker today, and its staging is removed (R15). | A limit that is too short stops a pull that was only very slow. So the limit is long (15 minutes), it lies above the query timeout, and it can be switched off. |
+| **C. Stop it and start the hour again at once** | Nothing to do by hand. | It sends the same queries again to a warehouse that may be the cause. Retry counts and waiting times are new states to get right. Resume and rerun exist already. |
+
+**Decision: A.** It was taken in the review of the design: the change adds the display, and it does not change what the tool does to a worker.
+
+- **What ends a stalled hour stays as it is today.** The query timeout of the driver (`replay.warehouse.queryTimeoutSeconds`, 10 minutes) cancels a query that runs too long, when the driver is still able to. The hour then fails alone (R12), and a rerun pulls it again. When the driver cannot cancel, the engineer ends the session with Ctrl-C.
+- **The new part is that the engineer can see it.** The console names the hour and says how long it has been silent, so the engineer can decide.
+- **Option B stays a candidate for a later change.** The first version of the design proposed it. If it is taken up: the limit must count from the last data, so that a pull that still receives rows is never stopped. A stopped hour keeps nothing, because a pack enters the store only when its hour is complete. And the limit must lie above the query timeout, so that the driver's own message comes first.
+
 ## Where this design differs from the current system
 
 | Area | Current system | This design | Why |
@@ -183,6 +244,7 @@ A rule does not search a document. The comparison has already found the differen
 | Build plugin | Kotlin plugin | none: `JavaExec` tasks, all logic in Scala `main` classes | C1 |
 | Commands | `replayFetch`, `replayCoverage` | `replaySync`, `replayProbe`; coverage is part of `replay` and `replayReport` | follows the two halves |
 | Words | "run" means two things | "recorded run" and "session" | clarity |
+| While it runs | one line when an hour is done | progress lines every 30 s, a line for every pulled hour, a warning for a stalled hour | R16 |
 
 ## Libraries the framework adds
 
@@ -207,3 +269,5 @@ Not added: an embedded database, Docker, a logging library. The logging helper u
 6. **Boundaries (R4):** is "a type named `*Client`, `*Proxy` or `*Repository`" the right way to find boundaries in the dependency graph?
 7. **Engine:** how does the real engine pass the request context and apply retries? Only `EngineWiring` depends on the answer.
 8. **Guice annotations:** `javax.inject`, `jakarta.inject` or `com.google.inject`? The framework uses `com.google.inject`, which works on every Guice version.
+9. **Stalled limit (R16):** is 2 minutes without data right for the real warehouse? The first probe should check it: a good value is about three times the fixed cost of a query at 4 streams.
+10. **Long sessions (R16):** a first pull of 14 days prints about 720 heartbeats of up to 5 progress lines at 30 seconds. Should the interval grow by itself after the first minutes, or is the setting enough?

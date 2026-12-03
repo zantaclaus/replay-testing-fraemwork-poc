@@ -8,6 +8,8 @@ import replay.config.ReplaySettings
 import replay.logging.Logging
 import replay.model.HourId
 import replay.model.ReplayError
+import replay.model.UnitProgress
+import replay.progress.WorkerProgress
 import replay.source.FetchSummary
 import replay.source.RunSource
 import replay.store.PackManifest
@@ -23,7 +25,8 @@ class HourSync @Inject() (
     replaySettings: ReplaySettings,
     runSource: RunSource,
     packAssembler: PackAssembler,
-    packWriter: PackWriter
+    packWriter: PackWriter,
+    workerProgress: WorkerProgress
 )(implicit executionContext: ExecutionContext)
     extends Logging {
 
@@ -50,7 +53,9 @@ class HourSync @Inject() (
     packAssembler.start(hour)
     val synced = for {
       _ <- EitherT.fromEither[Future](packWriter.start(hour = hour, session = session, target = target))
+      _ = workerProgress.enter(UnitProgress.Pulling)
       fetched <- fetch
+      _ = workerProgress.enter(UnitProgress.Finishing)
       manifest <- EitherT.fromEither[Future](
         packWriter.finish(
           SyncStats(

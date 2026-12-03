@@ -17,6 +17,7 @@ This repository holds the framework, its design, and a mock environment that nee
 | [docs/4-code-design.md](docs/4-code-design.md) | Code layout, the contracts, the mock environment, measurements, what is built |
 | [docs/5-data-handling-notes.md](docs/5-data-handling-notes.md) | How data moves from the warehouse to the laptop, and how long it stays there |
 | [docs/6-guide-for-the-porting-agent.md](docs/6-guide-for-the-porting-agent.md) | For an AI agent: how to carry the framework into the main repository and plug a real agent in |
+| [docs/7-live-progress.md](docs/7-live-progress.md) | What the console shows while data is pulled and replayed, how to read each line, and the design behind it |
 
 The documents use an agent named `sample` in their examples. That agent is on the branch `feature/sample-agent-adapter`.
 
@@ -24,7 +25,7 @@ The documents use an agent named `sample` in their examples. That agent is on th
 
 You need JDK 21. Everything else comes with the Gradle wrapper.
 
-Build, format check and all specs (about 30 seconds):
+Build, format check and all specs (about a minute):
 
 ```bash
 ./gradlew build
@@ -75,10 +76,33 @@ The options people use most:
 | No local store | `-Preplay.retain=none` | every pack is deleted right after its replay |
 | A small store | `-Preplay.storeMaxGb=50` | packs of older hours are evicted to make room |
 | No coverage measurement | `-Preplay.coverage=false` | replay workers start without the coverage agent |
+| Progress lines more or less often | `-Preplay.progressSeconds=10` | the progress lines come every 10 seconds, not every 30. With 0, only the lines for changes are printed |
+| Another limit for a stalled hour | `-Preplay.stalledAfterSeconds=300` | an hour with no new data for this long gets a warning. The default is 120 |
 | Reports in another folder | `-Preplay.reportRoot=/some/folder` | inside a git work tree, a folder that git does not ignore is refused |
 | The stand-in warehouse in real time | `-Preplay.mock.sourceModel.timeScale=1` | sync takes as long as [section 3.3 of the requirements](docs/0-requirements.md#33-observed-source-behaviour) says |
 
 All settings, with their defaults, are in [reference.conf](replay-framework/src/main/resources/reference.conf).
+
+## While it runs
+
+A session says every 30 seconds how far it is. These lines are from a pull of 8 made-up hours, in which the stand-in warehouse held one hour back:
+
+```
+08:55:49 INFO    pulling     2 of 8 hours · 52,485 of 155,622 runs (33%) · 13.1 GB of rows · 214 runs/s · 52 MB/s · about 8 min left
+08:55:49 INFO    in flight   2026112714 [##################..]  93%
+08:55:49 INFO    in flight   2026112715 [###############.....]  79%
+08:55:49 INFO    in flight   2026112716 [#...................]   9%
+08:55:49 INFO    in flight   2026112717 [....................]   0%
+08:55:53 INFO    hour 2026112714 pulled (3/8) · 14,928 runs · 3.39 GB of rows into 0.62 GB (5.5x) · 4m 36s
+08:59:49 WARNING hour 2026112716 pull STALLED · no new data for 2m 00s at 10,000 of 20,651 runs · the worker answers, the warehouse sends nothing · the tool keeps waiting
+```
+
+- **`pulling`** has the totals: hours and runs pulled, bytes received, the speed, and an estimate of the time left. When no pull is left, the line is `replaying`.
+- **`in flight`** is one line for every hour that is pulled right now. It has the share of the runs of the hour that is in the pack, as a bar and as a number.
+- **The bars do not move in place.** They are plain characters on whole lines, and the lines are printed again every 30 seconds.
+- **An hour with no new data for 2 minutes** gets a warning line, and its `in flight` line reads `STALLED`. The tool reports it and keeps waiting. It does not stop the hour.
+
+Every line is explained in [docs/7-live-progress.md, section 7.6](docs/7-live-progress.md#76-what-the-console-shows).
 
 ## The real warehouse
 
@@ -118,12 +142,13 @@ docs/                            the requirements and the design
 
 ## Status
 
-Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R15, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 511 specs on this branch. One of them replays a small test agent end to end, worker JVMs included. The sample agent, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
+Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R16, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, live progress on the console, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 592 specs on this branch. One of them replays a small test agent end to end, worker JVMs included. The sample agent, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
 
 What is not proven:
 
 - The JDBC source has never talked to a real warehouse. Its SQL is checked by specs only.
 - The speed numbers for the pull come from a model of the warehouse.
+- The live progress has only run on the stand-in warehouse. The limit for a stalled hour, 2 minutes without data, still has to be checked on the real one.
 - A few weak points that the specs showed are not fixed. They are listed at the end of [docs/4-code-design.md, section 4.11](docs/4-code-design.md#411-defects-that-the-specs-found).
 
 The full list is in [docs/4-code-design.md, section 4.8](docs/4-code-design.md#48-what-is-built-and-what-is-only-designed).

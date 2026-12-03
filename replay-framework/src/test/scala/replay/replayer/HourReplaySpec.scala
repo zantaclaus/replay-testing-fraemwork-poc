@@ -13,6 +13,7 @@ import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.{inOrder => callOrder}
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
@@ -43,6 +44,7 @@ import replay.model.RunRef
 import replay.model.RunResult
 import replay.model.UnitSummary
 import replay.model.Verdict
+import replay.progress.WorkerProgress
 import replay.recording.CallMatcher
 import replay.recording.CurrentRecording
 import replay.store.DataLayout
@@ -122,6 +124,7 @@ class HourReplaySpec extends AnyWordSpec with Matchers {
     private val layout = new DataLayout(replaySettings = settings, replayAdapter = adapter)
     val pack: Path = layout.packDirectory(hour)
     val output: Path = layout.unitDirectory(session = "spec", hour = hour)
+    val progress: WorkerProgress = mock(classOf[WorkerProgress])
 
     // The run ids and the seed of the stand-in warehouse, so the generator says which verdict every run must get.
     def planted(count: Int): Vector[SyntheticRun] = {
@@ -140,8 +143,12 @@ class HourReplaySpec extends AnyWordSpec with Matchers {
     // A line that is not gzip stands for a damaged record.
     def writePack(unreadable: Vector[String], runs: Vector[SyntheticRun]): Assertion = {
       val writer = new PackWriter(dataLayout = layout, replayAdapter = adapter)
-      val assembler =
-        new PackAssembler(replayAdapter = adapter, gzipMembers = new GzipMembers(settings), packWriter = writer)
+      val assembler = new PackAssembler(
+        replayAdapter = adapter,
+        gzipMembers = new GzipMembers(settings),
+        packWriter = writer,
+        workerProgress = mock(classOf[WorkerProgress])
+      )
       assembler.start(hour)
       runs.foreach { run =>
         run.callRows.foreach(assembler.callRow)
@@ -191,8 +198,12 @@ class HourReplaySpec extends AnyWordSpec with Matchers {
     }
 
     def replay(runReplayer: RunReplayer, wanted: Option[Set[String]]): Either[ReplayError, UnitSummary] =
-      new HourReplay(replaySettings = settings, packReader = new PackReader, runReplayer = runReplayer)
-        .run(hour = hour, pack = pack, output = output, wanted = wanted)
+      new HourReplay(
+        replaySettings = settings,
+        packReader = new PackReader,
+        runReplayer = runReplayer,
+        workerProgress = progress
+      ).run(hour = hour, pack = pack, output = output, wanted = wanted)
 
     def results(): Vector[RunResult] =
       Using.resource(
@@ -318,6 +329,33 @@ class HourReplaySpec extends AnyWordSpec with Matchers {
       val replayed = ArgumentCaptor.forClass(classOf[RecordedRun])
       verify(runReplayer, times(2)).replay(replayed.capture())
       replayed.getAllValues.asScala.toVector.map(_.runId) shouldBe wanted
+    }
+
+    "report the runs of the pack, then every run it replayed, and step through its phases" in {
+      val fixture = new Fixture(examplesPerGroup = 1000)
+      fixture.writePack(unreadable = Vector.empty, runs = fixture.planted(said.size))
+
+      fixture.replay(runReplayer = fixture.replayerSaying(said), wanted = None).map(_.runs) shouldBe Right(6L)
+
+      val order = callOrder(fixture.progress)
+      order.verify(fixture.progress).expectRuns(6L)
+      order.verify(fixture.progress).enter("replaying")
+      order.verify(fixture.progress, times(6)).runReplayed()
+      order.verify(fixture.progress).enter("finishing")
+    }
+
+    "report only the wanted runs as the runs it will replay" in {
+      val fixture = new Fixture(examplesPerGroup = 1000)
+      val planted = fixture.planted(5)
+      fixture.writePack(unreadable = Vector.empty, runs = planted)
+
+      fixture.replay(
+        runReplayer = fixture.replayerSaying(said.take(1)),
+        wanted = Some(Set(runIdOf(planted(1)), runIdOf(planted(3))))
+      ).map(_.runs) shouldBe Right(2L)
+
+      verify(fixture.progress).expectRuns(2L)
+      verify(fixture.progress, times(2)).runReplayed()
     }
 
     "say Couldn't replay for a record it cannot read, and go on with the next run" in {

@@ -17,6 +17,7 @@ import replay.model.HourId
 import replay.model.ReplayError
 import replay.model.UnitSummary
 import replay.precheck.Prechecks
+import replay.progress.WorkerProgress
 import replay.replayer.HourReplay
 import replay.session.WorkerHeapSampler
 import replay.store.DataLayout
@@ -74,6 +75,7 @@ class UnitWorkerCommandSpec extends AsyncWordSpec with Matchers {
     val hourSync: HourSync = mock(classOf[HourSync])
     val hourReplay: HourReplay = mock(classOf[HourReplay])
     val workerHeapSampler: WorkerHeapSampler = mock(classOf[WorkerHeapSampler])
+    val workerProgress: WorkerProgress = mock(classOf[WorkerProgress])
     doReturn(Right(())).when(prechecks).timeZone()
     val command = new UnitWorkerCommand(
       replayOptions = ReplayOptions(options),
@@ -82,12 +84,13 @@ class UnitWorkerCommandSpec extends AsyncWordSpec with Matchers {
       hourSync = hourSync,
       hourReplay = hourReplay,
       packWriter = mock(classOf[PackWriter]),
-      workerHeapSampler = workerHeapSampler
+      workerHeapSampler = workerHeapSampler,
+      workerProgress = workerProgress
     )
   }
 
   "UnitWorkerCommand" should {
-    "pull the whole hour into the store for the sync step, and sample its heap next to its log" in {
+    "pull the whole hour into the store for the sync step, and sample its heap and report its progress next to its log" in {
       val fixture = new Fixture(syncStep)
       doReturn(EitherT.rightT[Future, ReplayError](manifest)).when(fixture.hourSync).wholeHour(
         hour = hour,
@@ -97,6 +100,11 @@ class UnitWorkerCommandSpec extends AsyncWordSpec with Matchers {
 
       fixture.command.run().value.map { ended =>
         verify(fixture.workerHeapSampler).start(fixture.unit.resolve("sync-heap.csv"))
+        verify(fixture.workerProgress).start(
+          file = fixture.unit.resolve("sync-progress.json"),
+          step = "sync",
+          hour = hour
+        )
         verifyNoInteractions(fixture.hourReplay)
         ended shouldBe Right(())
       }
@@ -113,6 +121,11 @@ class UnitWorkerCommandSpec extends AsyncWordSpec with Matchers {
 
       fixture.command.run().value.map { ended =>
         verify(fixture.workerHeapSampler).start(fixture.unit.resolve("replay-heap.csv"))
+        verify(fixture.workerProgress).start(
+          file = fixture.unit.resolve("replay-progress.json"),
+          step = "replay",
+          hour = hour
+        )
         verifyNoInteractions(fixture.hourSync)
         ended shouldBe Right(())
       }

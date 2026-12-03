@@ -13,6 +13,15 @@ import replay.store.DataLayout
 import scala.jdk.CollectionConverters._
 import scala.util.Try
 
+// One worker JVM that runs right now.
+final case class RunningWorker(
+    step: String,
+    hour: HourId,
+    session: String,
+    pid: Long,
+    startedAtMs: Long
+)
+
 // Runs one step of one hour in its own JVM, so a broken hour fails alone (R12).
 @Singleton
 class WorkerLauncher @Inject() (
@@ -24,7 +33,7 @@ class WorkerLauncher @Inject() (
   private val WorkerMain = "replay.cli.UnitWorkerMain"
   private val OutOfMemoryExit = 3
 
-  private val running = ConcurrentHashMap.newKeySet[Process]()
+  private val running = new ConcurrentHashMap[Process, RunningWorker]()
 
   def run(step: String, hour: HourId, session: String, replayOptions: ReplayOptions): Either[String, Unit] =
     Try {
@@ -42,7 +51,16 @@ class WorkerLauncher @Inject() (
       // The classpath goes through the environment: it is too long for some command lines.
       builder.environment().put("CLASSPATH", System.getProperty("java.class.path"))
       val process = builder.start()
-      running.add(process)
+      running.put(
+        process,
+        RunningWorker(
+          step = step,
+          hour = hour,
+          session = session,
+          pid = process.pid(),
+          startedAtMs = System.currentTimeMillis()
+        )
+      )
       val exit = process.waitFor()
       running.remove(process)
       exit -> log
@@ -52,9 +70,13 @@ class WorkerLauncher @Inject() (
       case (exit, log) => Left(s"the $step worker exited with code $exit, see $log")
     }
 
-  def stopAll(): Unit = running.asScala.foreach(_.destroyForcibly())
+  def stopAll(): Unit = running.keySet.asScala.foreach(_.destroyForcibly())
 
-  def runningPids: Vector[Long] = running.asScala.toVector.filter(_.isAlive).map(_.pid())
+  // R16: which process runs which step of which hour, for the progress on the console.
+  def runningWorkers: Vector[RunningWorker] =
+    running.asScala.toVector.collect { case (process, worker) if process.isAlive => worker }
+
+  def runningPids: Vector[Long] = runningWorkers.map(_.pid)
 
   // N3: a fixed heap. S4: never a heap dump. N5: always the production time zone.
   private def jvm: Vector[String] = Vector(

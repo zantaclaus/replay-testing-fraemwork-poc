@@ -40,6 +40,12 @@ class ReplaySettingsSpec extends AnyWordSpec with Matchers {
     workerHeapIntervalMs = 2000L,
     cleanupSessionDays = 7L,
     cleanupPackDays = 7L,
+    progress = ProgressSettings(
+      intervalSeconds = 30,
+      workerIntervalMs = 2000L,
+      stalledAfterSeconds = 120,
+      slowBelow = 0.5
+    ),
     warehouse = WarehouseSettings(
       url = "",
       taskTable = "task_rows",
@@ -58,7 +64,10 @@ class ReplaySettingsSpec extends AnyWordSpec with Matchers {
         contention = Vector(1.0, 1.41, 1.78, 2.09),
         drift = 1.0,
         timeScale = 0.0,
-        maxConcurrentQueries = 4
+        maxConcurrentQueries = 4,
+        stallHour = "",
+        stallAfterRuns = 0,
+        stallSeconds = 0
       )
     )
   )
@@ -180,6 +189,50 @@ class ReplaySettingsSpec extends AnyWordSpec with Matchers {
             "replay.resources.intervalMs and replay.resources.workerHeapIntervalMs must be at least 1; " +
             "replay.cleanup.sessionDays and replay.cleanup.packDays must be at least 1; " +
             "replay.report.maxRunIdsPerGroup and replay.compare.maxDifferencesPerRun must be at least 1"
+        )
+      )
+    }
+
+    "read the progress options by their short names, and the hour that the stand-in holds by its path" in {
+      val options = Map(
+        "progressSeconds" -> "10",
+        "stalledAfterSeconds" -> "45",
+        "mock.sourceModel.stallHour" -> "2026112716",
+        "mock.sourceModel.stallAfterRuns" -> "4000",
+        "mock.sourceModel.stallSeconds" -> "180"
+      )
+
+      load(options = options) shouldBe Right(
+        defaults.copy(
+          progress = defaults.progress.copy(intervalSeconds = 10, stalledAfterSeconds = 45),
+          mock = defaults.mock.copy(sourceModel =
+            defaults.mock.sourceModel.copy(stallHour = "2026112716", stallAfterRuns = 4000, stallSeconds = 180)
+          )
+        )
+      )
+    }
+
+    "read the progress files as often as the lines come, and every 30 seconds when the lines are turned off" in {
+      val everyTenSeconds = load(options = Map("progressSeconds" -> "10"))
+      val linesOff = load(options = Map("progressSeconds" -> "0"))
+
+      everyTenSeconds.map(_.progress.readIntervalSeconds) shouldBe Right(10)
+      linesOff.map(settings => settings.progress.intervalSeconds -> settings.progress.readIntervalSeconds) shouldBe
+        Right(0 -> 30)
+    }
+
+    "refuse progress limits that cannot work, and name every one of them" in {
+      val options = Map(
+        "progressSeconds" -> "-1",
+        "stalledAfterSeconds" -> "0",
+        "progress.slowBelow" -> "1.5"
+      )
+
+      load(options = options) shouldBe Left(
+        ReplayError.Setup(
+          "replay.progress.intervalSeconds must be at least 0; " +
+            "replay.progress.workerIntervalMs and replay.progress.stalledAfterSeconds must be at least 1; " +
+            "replay.progress.slowBelow must be between 0 and 1"
         )
       )
     }

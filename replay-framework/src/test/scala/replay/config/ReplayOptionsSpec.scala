@@ -19,6 +19,11 @@ class ReplayOptionsSpec extends AnyWordSpec with Matchers {
       )
     }
 
+    "read the two progress options by their short names" in {
+      ReplayOptions.parse(Seq("--progressSeconds=10", "--stalledAfterSeconds=45")).map(_.settingOverrides) shouldBe
+        Right(Map("replay.progress.intervalSeconds" -> "10", "replay.progress.stalledAfterSeconds" -> "45"))
+    }
+
     "refuse an option that looks like a secret" in {
       ReplayOptions.parse(Seq("--agent=sample", "--warehousePassword=hunter2")) shouldBe Left(
         ReplayError.Setup(

@@ -34,6 +34,10 @@ class DataLayout @Inject() (replaySettings: ReplaySettings, replayAdapter: Repla
   def stepLog(session: String, hour: HourId, step: String): Path =
     unitDirectory(session = session, hour = hour).resolve(s"$step.log")
 
+  // R16: what the worker JVM of one step of one hour reports while it runs.
+  def progressFile(session: String, hour: HourId, step: String): Path =
+    unitDirectory(session = session, hour = hour).resolve(s"$step-progress.json")
+
   def reportRoot: Path = replaySettings.reportRoot
 
   def reportDirectory(session: String): Path = reportRoot.resolve(session)

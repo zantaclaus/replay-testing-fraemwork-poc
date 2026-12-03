@@ -3,12 +3,15 @@ package replay.cli
 import io.circe.jawn.decode
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.logging.Level
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
+import replay.TestLog
 import replay.TestSettings
 import replay.mock.SyntheticRunSource
 import replay.model.HourId
 import replay.model.ReplayError
+import replay.session.ProgressReporter
 import replay.store.PackManifest
 import scala.jdk.CollectionConverters._
 import scala.util.Using
@@ -105,6 +108,60 @@ class ReplaySyncCommandSpec extends AnyWordSpec with Matchers {
       )
       manifest shouldBe before
       children(staging) shouldBe Vector.empty
+    }
+
+    "show the progress of the pull, warn about an hour that stalls, and say when it moves again" in {
+      // A window and a store of its own, and a stand-in warehouse that takes real time: 120 ms for every run.
+      // It holds the first hour for 5 seconds after its first batch. Progress is read every second, and an hour
+      // is stalled after 2 seconds.
+      val ownRoot = Files.createTempDirectory("replay-sync-command-spec-progress")
+      val quiet = HourId.parse("2026112709").toOption.get
+      val runs = SyntheticRunSource.runsIn(hour = quiet, replaySettings = settings)
+      val arguments = Seq(
+        "--agent=fixture",
+        s"--dataRoot=$ownRoot",
+        s"--reportRoot=$reportRoot",
+        s"--from=${quiet.key}",
+        s"--to=${quiet.next.next.key}",
+        "--mock.runsPerHour=60",
+        "--mock.payloadKb=1",
+        "--batchSize=8",
+        "--warehouseQueries=2",
+        "--progressSeconds=1",
+        "--stalledAfterSeconds=2",
+        "--progress.workerIntervalMs=100",
+        "--mock.sourceModel.timeScale=1",
+        "--mock.sourceModel.fixedMs=100",
+        "--mock.sourceModel.perRunMs=120",
+        "--mock.sourceModel.countMs=1",
+        s"--mock.sourceModel.stallHour=${quiet.key}",
+        "--mock.sourceModel.stallAfterRuns=8",
+        "--mock.sourceModel.stallSeconds=5"
+      )
+
+      val (ended, lines) = TestLog.of(classOf[ProgressReporter]) {
+        Bootstrap.run(arguments = arguments, command = classOf[ReplaySyncCommand])
+      }
+
+      val warning = Level.WARNING -> (s"hour ${quiet.key} pull STALLED · no new data for 2 s at 8 of $runs runs · " +
+        "the worker answers, the warehouse sends nothing · the tool keeps waiting")
+      // How long the hour was silent before the read that saw it move depends on the machine.
+      val movesAgain = lines.indexWhere { case (level, line) =>
+        level == Level.INFO && line.startsWith(s"hour ${quiet.key} pull moves again after ")
+      }
+
+      ended shouldBe Right(())
+      lines should contain(warning)
+      movesAgain should be > lines.indexOf(warning)
+      lines.map(_._2).filter(_.contains(" pulled (")).map(_.takeWhile(_ != '·').trim).toSet shouldBe
+        Set(s"hour ${quiet.key} pulled (2/2)", s"hour ${quiet.next.key} pulled (1/2)")
+      lines.map(_._2.take(12)).toSet should contain allOf ("pulling     ", "in flight   ")
+      Vector(quiet, quiet.next).map { pulled =>
+        Files.isRegularFile(
+          ownRoot.resolve("store").resolve("fixture").resolve(pulled.datadate).resolve(pulled.key.drop(8))
+            .resolve("manifest.json")
+        )
+      } shouldBe Vector(true, true)
     }
 
     "stop before it pulls when the warehouse refuses to count the runs" in {

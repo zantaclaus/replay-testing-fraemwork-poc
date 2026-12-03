@@ -2,9 +2,11 @@ package replay.mock
 
 import java.nio.file.Files
 import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.{atLeast => atLeastTimes}
+import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.{inOrder => callOrder}
@@ -13,6 +15,7 @@ import org.mockito.Mockito.never
 import org.mockito.Mockito.spy
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import org.mockito.stubbing.Answer
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import replay.TestSettings
@@ -85,6 +88,22 @@ class SyntheticRunSourceSpec extends AsyncWordSpec with Matchers {
       val done = ArgumentCaptor.forClass(classOf[Vector[String]])
       verify(sink, atLeastTimes(0)).batchDone(done.capture())
       done.getAllValues.asScala.toVector
+    }
+
+    // From here on the sink notes when the first row of every run reaches it.
+    def arrivals(): ConcurrentHashMap[String, Long] = {
+      val arrivedAt = new ConcurrentHashMap[String, Long]()
+      val taskRowArrives: Answer[AnyRef] = invocation => {
+        arrivedAt.putIfAbsent(invocation.getArgument[TaskRow](0).runId, System.currentTimeMillis())
+        null
+      }
+      val callRowArrives: Answer[AnyRef] = invocation => {
+        arrivedAt.putIfAbsent(invocation.getArgument[CallRow](0).runId, System.currentTimeMillis())
+        null
+      }
+      doAnswer(taskRowArrives).when(sink).taskRow(any())
+      doAnswer(callRowArrives).when(sink).callRow(any())
+      arrivedAt
     }
   }
 
@@ -305,6 +324,54 @@ class SyntheticRunSourceSpec extends AsyncWordSpec with Matchers {
         fetched shouldBe Left(
           ReplayError.Io("stand-in warehouse failed: java.lang.IllegalStateException: the sink is closed")
         )
+      }
+    }
+
+    "send nothing during the fixed cost of a query, and then run after run until the query ends" in {
+      // A quick model in real time: 300 ms before the first run, and 40 ms for every run.
+      val fixture = new Fixture(settings =
+        settingsWith(
+          Map(
+            "mock.sourceModel.timeScale" -> "1",
+            "mock.sourceModel.fixedMs" -> "300",
+            "mock.sourceModel.perRunMs" -> "40"
+          )
+        )
+      )
+      val runIds = fixture.runIds.take(4)
+      val arrivedAt = fixture.arrivals()
+      val started = System.currentTimeMillis()
+
+      fixture.source.fetchRunsById(hour = hour, runIds = runIds, sink = fixture.sink).value.map { fetched =>
+        val ended = System.currentTimeMillis()
+        val waited = runIds.map(runId => arrivedAt.get(runId) - started)
+
+        // A run never arrives before its time. How much later it arrives depends on the machine.
+        waited.zip(Vector(300L, 340L, 380L, 420L)).map { case (seen, due) => seen >= due } shouldBe
+          Vector(true, true, true, true)
+        (ended - started) should be >= 460L
+        (0 to 3).foreach(position => verify(fixture.model).arrivalMs(position = position, activeStreams = 1))
+        fetched shouldBe Right(FetchSummary(runs = 4, queries = 1))
+      }
+    }
+
+    "hold the chosen hour before the chosen run of the hour, in whichever batch that run is" in {
+      val fixture = new Fixture(settings =
+        settingsWith(
+          Map(
+            "mock.sourceModel.stallHour" -> hour.key,
+            "mock.sourceModel.stallAfterRuns" -> "3",
+            "mock.sourceModel.stallSeconds" -> "1"
+          )
+        )
+      )
+      val arrivedAt = fixture.arrivals()
+
+      fixture.source.fetchRuns(hour = hour, batchSize = 2, sink = fixture.sink).value.map { fetched =>
+        // The fourth run of the hour is the second run of the second batch.
+        (arrivedAt.get(fixture.runIds(3)) - arrivedAt.get(fixture.runIds(2))) should be >= 1000L
+        verify(fixture.model).stallMs(hour = hour, index = 3L)
+        fetched.map(_.runs) shouldBe Right(fixture.runIds.size.toLong)
       }
     }
 

@@ -58,7 +58,9 @@ object ReplayOptions {
     "reportRoot" -> "replay.report.root",
     "sourceRoots" -> "replay.coverage.sourceRoots",
     "source" -> "replay.source.kind",
-    "coverage" -> "replay.coverage.enabled"
+    "coverage" -> "replay.coverage.enabled",
+    "progressSeconds" -> "replay.progress.intervalSeconds",
+    "stalledAfterSeconds" -> "replay.progress.stalledAfterSeconds"
   )
 
   // S3: a login never comes from an option. Refuse anything that looks like one.

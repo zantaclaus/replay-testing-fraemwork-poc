@@ -7,6 +7,7 @@ import replay.config.ReplayOptions
 import replay.model.HourId
 import replay.model.ReplayError
 import replay.precheck.Prechecks
+import replay.progress.WorkerProgress
 import replay.replayer.HourReplay
 import replay.session.Scheduler
 import replay.session.WorkerHeapSampler
@@ -25,7 +26,8 @@ class UnitWorkerCommand @Inject() (
     hourSync: HourSync,
     hourReplay: HourReplay,
     packWriter: PackWriter,
-    workerHeapSampler: WorkerHeapSampler
+    workerHeapSampler: WorkerHeapSampler,
+    workerProgress: WorkerProgress
 )(implicit executionContext: ExecutionContext)
     extends Command {
 
@@ -42,6 +44,11 @@ class UnitWorkerCommand @Inject() (
     arguments.foreach { case (step, session, hour) =>
       workerHeapSampler.start(
         dataLayout.unitDirectory(session = session, hour = hour).resolve(WorkerHeapSampler.fileName(step))
+      )
+      workerProgress.start(
+        file = dataLayout.progressFile(session = session, hour = hour, step = step),
+        step = step,
+        hour = hour
       )
     }
     EitherT.fromEither[Future](arguments).flatMap {

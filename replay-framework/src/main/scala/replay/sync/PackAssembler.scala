@@ -13,6 +13,7 @@ import replay.model.NoPrint
 import replay.model.ReplayError
 import replay.model.RowKind
 import replay.model.TaskRow
+import replay.progress.WorkerProgress
 import replay.source.RowSink
 import replay.store.GzipMembers
 import replay.store.PackWriter
@@ -21,8 +22,12 @@ import scala.collection.mutable
 // Groups the rows of a fetch batch into recorded runs and appends each run to the pack as one line.
 // Every payload is compressed the moment it arrives, so a batch in memory is about a sixth of its raw size (N3).
 @Singleton
-class PackAssembler @Inject() (replayAdapter: ReplayAdapter, gzipMembers: GzipMembers, packWriter: PackWriter)
-    extends RowSink {
+class PackAssembler @Inject() (
+    replayAdapter: ReplayAdapter,
+    gzipMembers: GzipMembers,
+    packWriter: PackWriter,
+    workerProgress: WorkerProgress
+) extends RowSink {
 
   import PackAssembler.CallPiece
   import PackAssembler.TaskPiece
@@ -45,7 +50,8 @@ class PackAssembler @Inject() (replayAdapter: ReplayAdapter, gzipMembers: GzipMe
 
   def rawBytes: Long = raw
 
-  override def taskRow(row: TaskRow): Unit =
+  override def taskRow(row: TaskRow): Unit = {
+    workerProgress.rowReceived()
     pending.getOrElseUpdate(row.runId, new Pieces).tasks += TaskPiece(
       workItemId = row.workItemId,
       stateId = row.stateId,
@@ -55,9 +61,11 @@ class PackAssembler @Inject() (replayAdapter: ReplayAdapter, gzipMembers: GzipMe
       subjectId = row.subjectId,
       payload = compress(row.payload)
     )
+  }
 
   // The dependency table may spell the agent in another case, so its rows are matched without looking at case.
-  override def callRow(row: CallRow): Unit =
+  override def callRow(row: CallRow): Unit = {
+    workerProgress.rowReceived()
     if (row.agentName.equalsIgnoreCase(replayAdapter.dataConfig.dependencyAgentName))
       pending.getOrElseUpdate(row.runId, new Pieces).calls += CallPiece(
         dependency = row.dependency,
@@ -67,6 +75,7 @@ class PackAssembler @Inject() (replayAdapter: ReplayAdapter, gzipMembers: GzipMe
         request = compress(row.request),
         response = row.response.map(compress)
       )
+  }
 
   override def batchDone(runIds: Vector[String]): Either[ReplayError, Unit] =
     runIds.foldLeft[Either[ReplayError, Unit]](Right(())) { (written, runId) =>
@@ -74,11 +83,12 @@ class PackAssembler @Inject() (replayAdapter: ReplayAdapter, gzipMembers: GzipMe
         val pieces = pending.remove(runId).getOrElse(new Pieces)
         packWriter.append(runId = runId, line = line(runId = runId, pieces = pieces))
       }
-    }
+    }.map(_ => workerProgress.runsWritten(runIds.size.toLong))
 
   private def compress(text: String): Array[Byte] = {
     val bytes = text.getBytes(StandardCharsets.UTF_8)
     raw += bytes.length
+    workerProgress.bytesReceived(bytes.length.toLong)
     // JSON never has a raw line break inside a string, so replacing them keeps the JSON equal and the pack one line per run.
     bytes.indices.foreach(index => if (bytes(index) == '\n' || bytes(index) == '\r') bytes(index) = ' ')
     gzipMembers.member(bytes)

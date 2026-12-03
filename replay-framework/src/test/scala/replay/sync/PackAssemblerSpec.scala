@@ -4,8 +4,12 @@ import io.circe.literal.JsonStringContext
 import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
+import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.{inOrder => callOrder}
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import replay.TestSettings
@@ -19,6 +23,7 @@ import replay.model.RecordedRun
 import replay.model.RowKind
 import replay.model.TaskRow
 import replay.model.WorkItemRecord
+import replay.progress.WorkerProgress
 import replay.store.BadRecord
 import replay.store.DataLayout
 import replay.store.GzipMembers
@@ -26,6 +31,7 @@ import replay.store.PackReader
 import replay.store.PackWriter
 import replay.store.SyncStats
 import scala.collection.mutable
+import scala.jdk.CollectionConverters._
 
 class PackAssemblerSpec extends AnyWordSpec with Matchers {
 
@@ -75,7 +81,13 @@ class PackAssemblerSpec extends AnyWordSpec with Matchers {
       ).when(adapter).dataConfig
       val layout = new DataLayout(settings, adapter)
       val writer = new PackWriter(layout, adapter)
-      val assembler = new PackAssembler(adapter, new GzipMembers(settings), writer)
+      val progress = mock(classOf[WorkerProgress])
+      val assembler = new PackAssembler(
+        replayAdapter = adapter,
+        gzipMembers = new GzipMembers(settings),
+        packWriter = writer,
+        workerProgress = progress
+      )
       val pack = layout.packDirectory(hour)
 
       assembler.start(hour)
@@ -193,6 +205,16 @@ class PackAssemblerSpec extends AnyWordSpec with Matchers {
           calls = Vector.empty
         ))
       )
+
+      // Every row counts as received, the one of another agent too. Its bytes do not: they never reach the pack.
+      // The runs count when their batch is written, and not before.
+      val order = callOrder(progress)
+      order.verify(progress, times(7)).rowReceived()
+      order.verify(progress).runsWritten(3L)
+      val received = ArgumentCaptor.forClass(classOf[Long])
+      verify(progress, times(8)).bytesReceived(received.capture())
+      received.getAllValues.asScala.toVector shouldBe Vector(19L, 11L, 18L, 11L, 10L, 31L, 10L, 10L)
+      assembler.rawBytes shouldBe 120L
     }
   }
 }
