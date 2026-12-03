@@ -64,6 +64,7 @@ replay      session 20261128-0915-a3f1 · agent sample · 2026-11-14 00:00 to 20
 pre-checks  zone OK · data root OK · login OK · 336 of 336 hours have data
             disk: store grows by about 180 GB (cap 200 GB) · free 610 GB · OK
 store       41 hours already local · 295 hours to pull (about 5.2M runs, about 6 h at 4 queries)
+live panel  ./gradlew -q --console=plain :sample-agent:replayWatch -Preplay.agent=sample
 pulling     86 of 295 hours · 1,547,040 of 5,204,300 runs (29%) · 354.2 GB of rows · 232 runs/s · 53 MB/s · about 4 h 23 min left
 in flight   2026111715 [###############.....]  79%
 in flight   2026111716 [###########.........]  56%
@@ -81,8 +82,9 @@ While the session runs, the console shows that it moves (R16):
 - **A few lines every 30 seconds.** `pulling` gives the totals of the pull: hours, runs, bytes, speed and an estimate of the time left. Under it, every hour that is pulled right now has an `in flight` line, with its share as a bar and as a number. When no pull is left, the first line is `replaying`.
 - **One line when an hour is pulled,** and one when it is replayed.
 - **A warning when an hour sends nothing for 2 minutes.** See [section 1.5](#15-when-things-go-wrong).
+- **The whole session on one screen, in a second terminal.** The `live panel` line gives the command. It shows both stages, every hour in flight, the last changes and a map of the window, and it is drawn again in place every second. The session does not need it, and Ctrl-C there closes only the view.
 
-Every line is explained in [7-live-progress.md, section 7.6](7-live-progress.md#76-what-the-console-shows).
+Every line is explained in [7-live-progress.md, section 7.6](7-live-progress.md#76-what-the-console-shows), and the panel in [section 7.12](7-live-progress.md#712-the-live-panel).
 
 What the tool does, in order:
 

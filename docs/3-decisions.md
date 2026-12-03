@@ -241,7 +241,7 @@ The lines of D17 are a log. A live panel is one screen that shows the whole sess
 - **The session does not depend on the viewer.** It writes the file every 2 seconds, whether somebody watches or not. The console of the session stays line based, with every line of D17.
 - **The scheduler draws the screen, and the viewer only shows it.** The numbers and the state of every hour live in the scheduler JVM. A viewer that works them out again from the progress files would need the plan of the session and the history of its reads, and could show something else than the console.
 - **Why the two Gradle flags:** a screen that is drawn in place has no line ends. It was tried with a `JavaExec` task: Gradle passes such output on at once only with `-q` and `--console=plain`. Without `-q` it holds the output back. With its own console it draws its status over the panel. The viewer checks the flags and gives the right command when they are missing, and a session prints that command as one of its first lines.
-- **The price is a second Gradle daemon** while the viewer runs: about 5 seconds to start, and the memory of one more idle JVM. A second build of the same project does not wait for the first.
+- **The price is a second Gradle daemon** while the viewer runs: about 3 seconds to start when an idle daemon is there and about 12 seconds when Gradle has to start one, as measured with the sample agent, and the memory of one more idle JVM. A second build of the same project does not wait for the first.
 - **The layout and the rules are in** [7-live-progress.md, section 7.12](7-live-progress.md#712-the-live-panel).
 
 ## Where this design differs from the current system
