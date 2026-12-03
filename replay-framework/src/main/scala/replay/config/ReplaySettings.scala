@@ -35,8 +35,7 @@ final case class ProgressSettings(
     intervalSeconds: Int,
     workerIntervalMs: Long,
     stalledAfterSeconds: Int,
-    slowBelow: Double,
-    bars: Boolean
+    slowBelow: Double
 ) {
   // With the progress lines turned off (0), the files are still read, to find a stalled hour.
   def readIntervalSeconds: Int = if (intervalSeconds > 0) intervalSeconds else ProgressSettings.ReadSecondsWithoutLines
@@ -87,7 +86,6 @@ final case class ReplaySettings(
 object ReplaySettings {
   private val MaxAutoWorkers = 8
   private val RetainModes = Set("window", "none")
-  private val ProgressStyles = Set("lines", "bars")
 
   def load(options: ReplayOptions, adapterSettings: Config): Either[ReplayError, ReplaySettings] =
     Try {
@@ -132,8 +130,7 @@ object ReplaySettings {
         intervalSeconds = config.getInt("progress.intervalSeconds"),
         workerIntervalMs = config.getLong("progress.workerIntervalMs"),
         stalledAfterSeconds = config.getInt("progress.stalledAfterSeconds"),
-        slowBelow = config.getDouble("progress.slowBelow"),
-        bars = progressStyle(config) == "bars"
+        slowBelow = config.getDouble("progress.slowBelow")
       ),
       warehouse = WarehouseSettings(
         url = config.getString("warehouse.url"),
@@ -168,12 +165,6 @@ object ReplaySettings {
     val mode = config.getString("store.retain")
     require(RetainModes.contains(mode), s"replay.store.retain must be one of ${RetainModes.mkString(", ")}")
     mode
-  }
-
-  private def progressStyle(config: Config): String = {
-    val style = config.getString("progress.style")
-    require(ProgressStyles.contains(style), s"replay.progress.style must be one of ${ProgressStyles.mkString(", ")}")
-    style
   }
 
   private def autoWorkers(configured: Int): Int =

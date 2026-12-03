@@ -23,7 +23,7 @@ import replay.store.PackManifest
 import scala.util.Try
 
 // R16, in the scheduler JVM: on a timer it reads what the workers report, and prints the progress of the session.
-// It is the one printer of progress lines and hour lines, so the two lines of a heartbeat always stay together.
+// It is the one printer of progress lines and hour lines, so the lines of a heartbeat always stay together.
 // R12: it only reads, and a read that fails never stops the session.
 @Singleton
 class ProgressReporter @Inject() (
@@ -114,7 +114,7 @@ class ProgressReporter @Inject() (
     watched = watched.map(_.failedAt(stage = Stage.Replay, hour = hour))
   }
 
-  // A line of the session that must not come between the two lines of a heartbeat.
+  // A line of the session that must not come between the lines of a heartbeat.
   def line(text: String): Unit = synchronized(log.info(text))
 
   // One read of every progress file. The timer calls it. A change of an hour is always printed, and the totals of

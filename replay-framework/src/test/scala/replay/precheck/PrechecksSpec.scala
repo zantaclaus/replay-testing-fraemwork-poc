@@ -66,7 +66,7 @@ class PrechecksSpec extends AnyWordSpec with Matchers {
       coverageAgent = mock(classOf[CoverageAgent]),
       janitor = mock(classOf[Janitor]),
       gitWorkTrees = gitWorkTrees,
-      progressLines = new ProgressLines(replaySettings)
+      progressLines = new ProgressLines()
     )(ExecutionContext.global)
 
   private val first = HourId.parse("2026112810").toOption.get

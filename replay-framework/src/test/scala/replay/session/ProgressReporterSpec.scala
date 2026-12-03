@@ -62,7 +62,7 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
       workerLauncher = workerLauncher,
       progressReader = progressReader,
       progressView = new ProgressView(settings),
-      progressLines = new ProgressLines(settings)
+      progressLines = new ProgressLines()
     )
     doReturn(Vector.empty).when(workerLauncher).runningWorkers
 
@@ -143,7 +143,7 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
   private val everyHour = Map(first -> 10000L, second -> 12000L, third -> 8000L)
 
   "ProgressReporter" should {
-    "print the totals of the pull and the hours in flight at every read" in {
+    "print the totals of the pull, and a line with a bar for every hour in flight, at every read" in {
       val fixture = new Fixture(Map.empty)
       fixture.watching(toPull = everyHour, toReplay = everyHour) {
         fixture.running(startedSeconds = 0L, workers = Vector("sync" -> first, "sync" -> second))
@@ -158,32 +158,15 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
         Vector(begun, moving) shouldBe Vector(
           Vector(
             Level.INFO -> "pulling     0 of 3 hours · 0 of 30,000 runs (0%) · 0.0 GB of rows · 0 MB/s · time left not known",
-            Level.INFO -> "in flight   2026112712 0% · 2026112713 0%"
+            Level.INFO -> "in flight   2026112712 [....................]   0%",
+            Level.INFO -> "in flight   2026112713 [....................]   0%"
           ),
           Vector(
             Level.INFO -> ("pulling     0 of 3 hours · 2,000 of 30,000 runs (6%) · 3.5 GB of rows · 107 runs/s · " +
               "119 MB/s · about 4 min left"),
-            Level.INFO -> "in flight   2026112712 20% · 2026112713 0%"
+            Level.INFO -> "in flight   2026112712 [####................]  20%",
+            Level.INFO -> "in flight   2026112713 [....................]   0%"
           )
-        )
-      }
-    }
-
-    "print a line with a bar for every hour in flight, after the totals, when bars are asked for" in {
-      val fixture = new Fixture(Map("progressStyle" -> "bars"))
-      fixture.watching(toPull = everyHour, toReplay = everyHour) {
-        fixture.running(startedSeconds = 0L, workers = Vector("sync" -> first, "sync" -> second))
-        fixture.pulling(hour = first, seconds = 5, runsDone = 0L, bytes = 0L)
-        fixture.pulling(hour = second, seconds = 5, runsDone = 0L, bytes = 0L)
-        fixture.read(5)
-        fixture.pulling(hour = first, seconds = 35, runsDone = 2000L, bytes = 2500000000L)
-        fixture.pulling(hour = second, seconds = 35, runsDone = 0L, bytes = 1250000000L)
-
-        fixture.read(35) shouldBe Vector(
-          Level.INFO -> ("pulling     0 of 3 hours · 2,000 of 30,000 runs (6%) · 3.5 GB of rows · 107 runs/s · " +
-            "119 MB/s · about 4 min left"),
-          Level.INFO -> "in flight   2026112712 [####................]  20%",
-          Level.INFO -> "in flight   2026112713 [....................]   0%"
         )
       }
     }
@@ -207,14 +190,14 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
         Vector(pulling, pulled, replaying, done) shouldBe Vector(
           Vector(
             Level.INFO -> "pulling     0 of 1 hours · 0 of 10,000 runs (0%) · 0.0 GB of rows · 0 MB/s · time left not known",
-            Level.INFO -> "in flight   2026112712 0%"
+            Level.INFO -> "in flight   2026112712 [....................]   0%"
           ),
           Vector(
             Level.INFO -> "hour 2026112712 pulled (1/1) · 10,000 runs · 9.31 GB of rows into 1.86 GB (5.0x) · 3m 18s"
           ),
           Vector(
             Level.INFO -> "replaying   0 of 1 hours · 150 of 10,000 runs (1%) · time left not known",
-            Level.INFO -> "in flight   2026112712 1%"
+            Level.INFO -> "in flight   2026112712 [....................]   1%"
           ),
           Vector.empty
         )
@@ -236,16 +219,16 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
         val again = fixture.read(215)
 
         silent.map(_.filterNot { case (_, line) => line.startsWith("pulling") }) shouldBe Vector(
-          Vector(Level.INFO -> "in flight   2026112712 20%"),
-          Vector(Level.INFO -> "in flight   2026112712 20% quiet 30 s"),
-          Vector(Level.INFO -> "in flight   2026112712 20% quiet 1m 00s"),
-          Vector(Level.INFO -> "in flight   2026112712 20% quiet 1m 30s"),
+          Vector(Level.INFO -> "in flight   2026112712 [####................]  20%"),
+          Vector(Level.INFO -> "in flight   2026112712 [####................]  20% quiet 30 s"),
+          Vector(Level.INFO -> "in flight   2026112712 [####................]  20% quiet 1m 00s"),
+          Vector(Level.INFO -> "in flight   2026112712 [####................]  20% quiet 1m 30s"),
           Vector(
             Level.WARNING -> ("hour 2026112712 pull STALLED · no new data for 2m 00s at 2,000 of 10,000 runs · " +
               "the worker answers, the warehouse sends nothing · the tool keeps waiting"),
-            Level.INFO -> "in flight   2026112712 20% STALLED 2m 00s"
+            Level.INFO -> "in flight   2026112712 [####................]  20% STALLED 2m 00s"
           ),
-          Vector(Level.INFO -> "in flight   2026112712 20% STALLED 2m 30s")
+          Vector(Level.INFO -> "in flight   2026112712 [####................]  20% STALLED 2m 30s")
         )
         // Only the stalled hour is left, so no time can be given. The speed is that of the last 2 minutes.
         silent.last.head shouldBe Level.INFO ->
@@ -255,7 +238,7 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
           Level.INFO -> "hour 2026112712 pull moves again after 2m 30s without data",
           Level.INFO -> ("pulling     0 of 1 hours · 4,000 of 10,000 runs (40%) · 4.2 GB of rows · 17 runs/s · " +
             "64 MB/s · about 6 min left"),
-          Level.INFO -> "in flight   2026112712 40%"
+          Level.INFO -> "in flight   2026112712 [########............]  40%"
         )
       }
     }
@@ -276,7 +259,7 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
 
         late.map { case (level, line) => level -> line.take(9) } shouldBe
           Vector(Level.INFO -> "pulling  ", Level.INFO -> "in flight")
-        late.last shouldBe Level.INFO -> "in flight   2026112712 20% quiet 1m 00s"
+        late.last shouldBe Level.INFO -> "in flight   2026112712 [####................]  20% quiet 1m 00s"
       }
     }
 
@@ -325,7 +308,7 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
           Level.WARNING -> ("hour 2026112712 replay STALLED · no new data for 2m 00s at 300 of 10,000 runs · " +
             "the worker answers, no run ends · the tool keeps waiting")
         )
-        later.last shouldBe Level.INFO -> "in flight   2026112713 0%"
+        later.last shouldBe Level.INFO -> "in flight   2026112713 [....................]   0%"
       }
     }
 
@@ -342,7 +325,7 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
         fixture.read(35) shouldBe Vector(
           Level.INFO -> ("pulling     0 of 3 hours · 1 failed · 6,000 of 30,000 runs (20%) · 6.5 GB of rows · " +
             "200 runs/s · 223 MB/s · about 1 min left"),
-          Level.INFO -> "in flight   2026112713 50%"
+          Level.INFO -> "in flight   2026112713 [##########..........]  50%"
         )
       }
     }
