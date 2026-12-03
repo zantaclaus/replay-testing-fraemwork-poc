@@ -165,9 +165,9 @@ A rule does not search a document. The comparison has already found the differen
 
 ## D16. How the progress of a worker reaches the console
 
-D16 to D19 belong to the live progress (R16). The whole design, with the lines the console prints, is in [7-live-progress.md](7-live-progress.md).
+D16 to D20 belong to the live progress (R16). The whole design, with the lines the console prints, is in [7-live-progress.md](7-live-progress.md).
 
-This is the main decision of the four. The pull runs in a worker JVM, and the console belongs to the scheduler JVM.
+This is the main decision of them. The pull runs in a worker JVM, and the console belongs to the scheduler JVM.
 
 | Option | Pros | Cons |
 |---|---|---|
@@ -223,6 +223,26 @@ Why 2 minutes: the longest normal silence is the fixed cost of a query. In the s
 - **What ends a stalled hour stays as it is today.** The query timeout of the driver (`replay.warehouse.queryTimeoutSeconds`, 10 minutes) cancels a query that runs too long, when the driver is still able to. The hour then fails alone (R12), and a rerun pulls it again. When the driver cannot cancel, the engineer ends the session with Ctrl-C.
 - **The new part is that the engineer can see it.** The console names the hour and says how long it has been silent, so the engineer can decide.
 - **Option B stays a candidate for a later change.** The first version of the design proposed it. If it is taken up: the limit must count from the last data, so that a pull that still receives rows is never stopped. A stopped hour keeps nothing, because a pack enters the store only when its hour is complete. And the limit must lie above the query timeout, so that the driver's own message comes first.
+
+## D20. How a live panel reaches the screen
+
+The lines of D17 are a log. A live panel is one screen that shows the whole session and is drawn again in place. D17 ruled that out for the console of a session: Gradle passes on whole lines from a `JavaExec` task, and it owns the last line of the terminal. The question is whether a panel is possible another way, and how.
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Draw the panel on the console of the session** | One terminal. | Not possible under Gradle (D17, option A). The session would have to be started without Gradle, and with it the build, the classpath and the options of every command. |
+| **B. Gradle's own status line** shows the totals | One terminal, nothing to start. | Only Gradle's internal interfaces write there, and they can change with every Gradle version. The code for it would be logic in the build, which C1 keeps out. And it is one line, not a panel. |
+| **C. The scheduler writes its screen to a file, and a shell script shows it** in a second terminal | A few lines of shell. No second Gradle. | A shell script is source that is not Scala (C1), the build cannot test it, and it does not run on Windows. |
+| **D. The same file, and a Scala command `replayWatch` shows it** in a second terminal | Scala with specs, like every other command. It finds the session by itself, waits for one, and ends with it. | It runs under Gradle, so it needs `-q --console=plain` to draw in place, and a second Gradle daemon. |
+| **E. Only the file.** The engineer shows it with `watch cat` | No viewer to build. | `watch` is not on every machine. The engineer has to find the path of every new session. Nothing says that a session has ended or stopped. |
+
+**Decision: D.** The file is plain text, so option E works next to it.
+
+- **The session does not depend on the viewer.** It writes the file every 2 seconds, whether somebody watches or not. The console of the session stays line based, with every line of D17.
+- **The scheduler draws the screen, and the viewer only shows it.** The numbers and the state of every hour live in the scheduler JVM. A viewer that works them out again from the progress files would need the plan of the session and the history of its reads, and could show something else than the console.
+- **Why the two Gradle flags:** a screen that is drawn in place has no line ends. It was tried with a `JavaExec` task: Gradle passes such output on at once only with `-q` and `--console=plain`. Without `-q` it holds the output back. With its own console it draws its status over the panel. The viewer checks the flags and gives the right command when they are missing, and a session prints that command as one of its first lines.
+- **The price is a second Gradle daemon** while the viewer runs: about 5 seconds to start, and the memory of one more idle JVM. A second build of the same project does not wait for the first.
+- **The layout and the rules are in** [7-live-progress.md, section 7.12](7-live-progress.md#712-the-live-panel).
 
 ## Where this design differs from the current system
 

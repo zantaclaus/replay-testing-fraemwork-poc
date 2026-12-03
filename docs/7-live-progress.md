@@ -2,6 +2,8 @@
 
 This document is the design of the live progress (R16). The design is built. Section 7.8 lists the classes, section 7.9 says how to try it, and section 7.11 says where the code differs from the first version of this design.
 
+Section 7.12 is the design of the live panel: a second view of the same progress, on one screen that is drawn again in place. It is not built yet.
+
 It answers one question: **what does the engineer see while data streams from the warehouse?** It covers the commands `replay` and `replaySync`.
 
 Read [2-architecture.md, section 2.4](2-architecture.md#24-process-model) first for the process model: one scheduler JVM, and one worker JVM for each step of each hour.
@@ -89,7 +91,7 @@ The progress must not add load to the warehouse (N2). Everything it needs is alr
 
 ## 7.4 Decisions
 
-The four decisions of this design are in [3-decisions.md](3-decisions.md), each with the options that were considered and their pros and cons.
+The decisions of this design are in [3-decisions.md](3-decisions.md), each with the options that were considered and their pros and cons.
 
 | Decision | Question | Choice |
 |---|---|---|
@@ -97,6 +99,7 @@ The four decisions of this design are in [3-decisions.md](3-decisions.md), each 
 | [D17](3-decisions.md#d17-what-the-console-prints-and-when) | What does the console print, and when? | On a timer: a totals line, and a line with a bar for every hour in flight. At once: a line when something changes. Every 30 seconds, the first lines after 5 seconds |
 | [D18](3-decisions.md#d18-how-slow-and-stalled-are-told-apart) | How are slow and stalled told apart? | Fixed limits, one setting each. Stalled: no new data for 2 minutes. Slow: under half the speed of the other hours |
 | [D19](3-decisions.md#d19-what-the-tool-does-about-a-stalled-hour) | What does the tool do about a stalled hour? | It only reports it. What ends a stalled hour stays as it was |
+| [D20](3-decisions.md#d20-how-a-live-panel-reaches-the-screen) | How does a live panel reach the screen? | The scheduler writes its screen to a file, and a second command shows the file in a second terminal (section 7.12) |
 
 ## 7.5 The design
 
@@ -496,7 +499,7 @@ Where the other documents hold it:
 |---|---|---|
 | [1-user-journey.md](1-user-journey.md) | 1.4, step 1, and 1.5 | The lines in the journey, and the row "A pull sends nothing for 2 minutes" |
 | [2-architecture.md](2-architecture.md) | 2.4, 2.5, 2.11, 2.16 | The progress file in the process model and in the layout, the four settings, the row for R16 |
-| [3-decisions.md](3-decisions.md) | D16 to D19 | The decisions |
+| [3-decisions.md](3-decisions.md) | D16 to D20 | The decisions |
 | [4-code-design.md](4-code-design.md) | 4.3, 4.4, 4.6, 4.8 | The package `replay.progress`, the classes on the path of a run, the knobs of the stand-in warehouse, the status |
 
 ## 7.8 Classes that changed
@@ -632,3 +635,177 @@ The first version of this design was written before the code. These points were 
 | The totals of the replay | Not said | The scheduler reads the list of wanted runs (`runsOf`) to know the runs to replay of every hour. Without the list it uses the manifest of the pack, and for an hour that is not pulled yet the pre-check's count | A session that replays only the runs that were wrong must not show the whole hour as its total |
 | The hours in flight | All on one line: `2026112714 80% · 2026112715 67%` | A line for every hour, with a bar of 20 places | Decided in review after the first test of the code: a column of bars is easier to scan than a row of numbers. The price is more lines: up to 5 every 30 seconds for a pull with 4 queries, where the first design had 2 |
 | The end-to-end specs | Both commands hold an hour, stalled limit 1 s | `ReplaySyncCommandSpec` holds an hour, with a limit of 2 s. `ReplayCommandSpec` checks the lines without a held hour | Two reads have to see the silence, and one held hour of 5 seconds in the build is enough |
+
+## 7.12 The live panel
+
+This section is the design of a second view of the same progress: one screen that is drawn again in place. It is not built yet. The decision is [D20](3-decisions.md#d20-how-a-live-panel-reaches-the-screen).
+
+The lines of section 7.6 are a log: they scroll, and the newest state is at the bottom, between older lines. The panel is the other view. It shows the whole session at one place on the screen, and it changes there.
+
+The design in short:
+
+- **The session writes its screen to a file.** Every 2 seconds the scheduler draws the panel as plain text and writes it to `panel.txt` in the session folder.
+- **A second command shows the file.** `replayWatch` runs in a second terminal. It reads the file every second and draws it again in place.
+- **The console of the session does not change.** Every line of section 7.6 stays. A session runs the same with a viewer and without one.
+- **The constraints hold.** The panel holds counts only (S2), it is made from numbers the scheduler has anyway (N2), and both new parts are Scala (C1).
+
+### What it shows
+
+`replay` over 8 hours, at the moment hour 2026112716 is reported as stalled. This example is drawn by hand from the numbers of the run in section 7.6. The panel is 110 columns wide.
+
+```text
+session 20261203-085112-0390 · 2026112712 to 2026112720 (8 hours)                            08:59:49 · 8m 37s
+--------------------------------------------------------------------------------------------------------------
+pulling     [############........]  64%   about 5 min left (1 hour stalled) · 158 runs/s · 35 MB/s
+            4 of 8 hours · 101,089 of 155,622 runs (64%) · 23.2 GB of rows
+in flight   2026112716 [#########...........]  48%   10,000 of 20,651 runs   STALLED 2m 00s
+            2026112717 [###########.........]  58%   14,000 of 23,821 runs
+            2026112718 [########............]  44%   12,000 of 27,166 runs
+            2026112719 [######..............]  34%   10,000 of 28,895 runs
+
+replaying   [#######.............]  35%   about 7 min left · 237 runs/s
+            4 of 8 hours · 55,089 of 155,622 runs (35%)
+
+changes     08:59:49  hour 2026112716 pull STALLED · no new data for 2m 00s at 10,000 of 20,651 runs · the wor
+            08:59:34  hour 2026112715 done (4/8) · 55,089 runs · match 96.08% · expected difference 1.54% · mi
+            08:57:59  hour 2026112714 done (3/8) · 37,413 runs · match 96.13% · expected difference 1.57% · mi
+
+hours       00     06     12     18
+20261127                  ####!p pp
+            # replayed   r replaying   = in the store   p pulling   . waiting   ! stalled   x failed
+```
+
+| Part | What is there |
+|---|---|
+| The first line | The session, its window, the time of this screen and how long the session has run |
+| `pulling`, `replaying` | Two lines for each stage. The first has a bar and the share of its runs, the time left and the speeds. The second has the counts: hours, runs and bytes. A stage that has ended shows `done` in place of the time left |
+| `in flight` | A line for every hour whose worker runs right now, under its stage: the bar of section 7.6, the runs of the hour, and the word `quiet`, `slow` or `STALLED` |
+| `changes` | The last 3 lines that the console printed at once: an hour is pulled, done, failed or stalled, or it moves again. The newest is on top, with its time. A long line is cut at the width of the panel |
+| `hours` | The window as a map: a row for each day and a place for each hour, in four groups of 6 hours. A place outside the window is empty |
+
+- **Both stages are on the screen at once.** The console shows the stage the session waits for (D17), to keep the number of lines small. A screen that is drawn in place has room for both.
+- **A stage that has nothing to do is left out.** `replaySync` has no `replaying` block. A `replay` on a warm store has no `pulling` block.
+- **The map of `replaySync` has fewer marks:** `#` in the store, `p` pulling, `.` waiting, `!` stalled, `x` failed.
+- **The map shows 14 days at most.** A longer window shows 14 days from the first day that is not finished, and the line above the map says which days these are.
+- **The most important part is on top.** A terminal with too few lines shows the top of the panel. The map is last, because it is the part that grows with the window.
+- **Plain characters only,** as in the lines of section 7.6. There are no colours.
+
+When the session ends, it writes the panel once more, with one last line:
+
+```text
+ended       09:09:54 · the session ran for 18m 42s
+```
+
+### How it works
+
+```
+ scheduler JVM                                    data root                        second terminal
+ +----------------------------------+                                              +----------------------------+
+ | ProgressReporter   timer, 2 s    |             sessions/<session>/              | replayWatch                |
+ |   ProgressReader   read files    |               panel.txt                      |   PanelFile   read, 1 s    |
+ |   ProgressView     counts        | ----------> (plain text,       ----------->  |   PanelFrame  draw again   |
+ |   ProgressPanel    draw as text  |              replaced in                     |               in place     |
+ |   PanelFile        write         |              one step)                       |                            |
+ +----------------------------------+                                              +----------------------------+
+```
+
+- **The scheduler draws, and the viewer only shows.** The numbers, the speeds and the state of every hour live in the scheduler JVM. So the screen is made there, as text. The viewer has no rules of its own, and what it shows cannot differ from what the session knows.
+- **The file is plain text,** without any control characters. It is written to a new file that is moved over the old one, as a worker does with its progress file. A reader never sees half a screen.
+- **The viewer adds the control characters.** For every line it sets the cursor to the start of that line of the terminal, writes the text and clears the rest of the line. After the last line it clears what is below. It writes no line end, so nothing scrolls. It does not change a mode of the terminal, so Ctrl-C leaves nothing to restore.
+- **One more timer task, no new thread.** The reporter of section 7.5 gets a second task on its timer. It uses the reads, the counts and the lock that the progress lines use.
+- **A failed write never stops the session (R12).** The session then runs on without a new screen.
+
+### What moves, and when
+
+| On the panel | How often it changes |
+|---|---|
+| The time and the elapsed time, the bytes, the phase of an hour (`starting`, `finishing`), the map | Every 2 seconds |
+| The runs, the shares and the bars | Every 2 seconds, when a batch was written. A batch of 2,000 runs takes 17 to 35 seconds in the source model, so a bar moves in steps, as on the console |
+| The speeds, the time left, and the words `quiet`, `slow` and `STALLED` | Every 30 seconds, with the progress lines of the console. These numbers need a longer look back, and the panel and the console always agree on them |
+| `changes` | With the next screen after the line was printed |
+
+A bar does not move inside a batch: the worker counts a run when its batch is in the pack (section 7.5). What moves all the time is the bytes.
+
+### The viewer `replayWatch`
+
+A session prints the command to start the viewer as one of its first lines:
+
+```text
+08:51:17 INFO    live panel  ./gradlew -q --console=plain :sample-agent:replayWatch -Preplay.agent=sample
+```
+
+- **It needs `-q --console=plain`.** A screen that is drawn in place has no line ends. Gradle passes such output on at once only in its quiet mode with the plain console. Without `-q` it holds the output back, and with its own console it draws its status over the panel. Both were tried. So the viewer checks how Gradle was started, and with other flags it stops with a message that gives the right command.
+- **Which session.** The newest one that writes a panel under the data root. `-Preplay.session=<id>` names another one. A session with a data root of its own needs the same `-Preplay.dataRoot` for the viewer, and its line gives the whole command.
+- **Before a session runs,** the viewer waits and says so. It can be started first.
+- **When the session ends,** the viewer shows the last screen and ends too. The screen stays on the terminal.
+- **A session that was stopped with Ctrl-C** writes no last screen. The viewer then says how old its screen is, and goes on until it is closed or a new session starts.
+- **Ctrl-C closes the viewer only.** It reads one file, and the session does not know that it is there.
+- **It costs a second Gradle daemon:** about 5 seconds to start, and the memory of one more idle JVM. The two builds do not wait for each other.
+- **The file works without the viewer too.** It is plain text, so `watch -n 2 cat <data root>/sessions/<session>/panel.txt` shows it on a machine that has `watch`.
+
+### Settings
+
+| Setting | Option | Default | Meaning |
+|---|---|---|---|
+| `replay.progress.panelIntervalMs` | none | 2000 | The scheduler writes the panel this often. 0 turns the panel off: no file, and no `live panel` line |
+
+Refused at start-up: a value below 0.
+
+### How the constraints are kept
+
+| Constraint | How |
+|---|---|
+| Whole lines (Gradle `JavaExec`) | The console of a session is unchanged: every update there is a whole line, and it reads the same in a terminal, under Gradle and in a file. Only `replayWatch` draws in place. It is a command of its own, for a terminal, and it refuses to run where its output would not arrive as a screen |
+| Counts only (S2) | The panel is built from the view of section 7.5 and from lines that the console has printed already. It holds counts, sizes, times, speeds, hour keys, the session id and fixed words |
+| No new query (N2) | The panel reads the progress files of the workers, and nothing else |
+| Data stays local (S1) | `panel.txt` is in the session folder, under the data root |
+| Isolation (R12) | A write that fails is skipped. The viewer only reads |
+| Cleanup (R15) | The file is deleted with its session |
+| Language (C1) | The panel and the viewer are Scala classes with specs. The Gradle script gets one more task and passes on how Gradle was started. A shell script is not needed |
+| Speed (N1) | Every 2 seconds: up to 12 small files are read, and one file of about 2 KB is written |
+
+### Classes
+
+New:
+
+| Class | Package | Its one job |
+|---|---|---|
+| `ProgressPanel` | `replay.progress` | Pure: from the state of a session to the lines of the screen |
+| `PanelFile` | `replay.progress` | Writes the screen of a session in one step, reads it, and finds the newest one |
+| `PanelFrame` | `replay.progress` | Pure: from the lines of a screen to the characters that draw them in place |
+| `ReplayWatchCommand` | `replay.cli` | The viewer: picks the session, reads its screen every second, draws it, and ends with the session |
+
+Changed:
+
+| Class | Change |
+|---|---|
+| `ProgressView` | A second, small step: the counts of a new read, with the speeds and the states of the last full read. An hour in flight carries its runs |
+| `ProgressLines` | The bar, the share, the time left and the counts can be used one by one. The lines of section 7.6 keep their text |
+| `ProgressReporter` | The second timer task. It keeps the last views, the last 3 changes and the start of the session. It prints the `live panel` line, and writes the last screen when the session ends |
+| `Scheduler`, `ReplaySyncCommand` | Tell the reporter the whole window, also the hours that are in the store already. The map needs them |
+| `DataLayout` | The path of the panel file |
+| `ReplaySettings`, `ReplayOptions`, `reference.conf` | The setting. The three values that the Gradle tasks pass on: the project, the console and the log level |
+| `Mains`, `gradle/replay-tasks.gradle.kts` | The eighth command, `replayWatch` |
+
+Not changed: the workers and their progress files, the interface to the warehouse, and every line of section 7.6.
+
+### How it is tested, and how to try it
+
+| What | How |
+|---|---|
+| The screen | `ProgressPanelSpec` compares whole screens: both commands, a stage that has ended, a stalled hour, a long window, a session that has ended |
+| The file | `PanelFileSpec` writes and reads in a temporary folder: no file, the newest of two sessions |
+| The characters | `PanelFrameSpec` compares the whole output for a screen |
+| The viewer | `ReplayWatchCommandSpec`: it waits without a session, follows the newest one, ends with it, and refuses the wrong Gradle flags |
+| The reporter | `ProgressReporterSpec` gives the times by hand: a screen at every tick, the counts between two full reads, the changes, the last screen |
+| End to end | `ReplaySyncCommandSpec` and `ReplayCommandSpec`: after a session with real worker JVMs, the panel file holds its last screen |
+
+To try it, start a session in one terminal, for example the short pull of section 7.9. Then copy the command of its `live panel` line into a second terminal.
+
+### Left out
+
+- **No bar that moves inside a batch.** It needs the worker to count rows against a total that nobody knows (section 7.3).
+- **No colours and no keys.** The viewer only shows. It cannot scroll, sort, or stop an hour.
+- **The pre-check is not on the panel.** The panel starts with the session, after the count. The `counting runs` line stays on the console.
+- **Not for a CI log or an IDE run window.** They are not terminals. The lines of section 7.6 are made for them.
+- **The size of the terminal is not read.** Under Gradle the viewer has no terminal of its own to ask. The panel has a fixed width of 110 columns, and a line is cut there.
