@@ -72,7 +72,6 @@ class ReplayModuleSpec extends AsyncWordSpec with Matchers {
         classOf[ReplayReportCommand],
         classOf[ReplayProbeCommand],
         classOf[ReplayCleanCommand],
-        classOf[ReplayWatchCommand],
         classOf[UnitWorkerCommand]
       )
 

@@ -25,12 +25,9 @@ class ReplayOptionsSpec extends AnyWordSpec with Matchers {
     }
 
     "take what the Gradle tasks add about the way Gradle was started, and pass none of it on as a setting" in {
-      val parsed =
-        ReplayOptions.parse(Seq("--gradleProject=:sample-agent", "--gradleConsole=Plain", "--gradleLogLevel=QUIET"))
+      val parsed = ReplayOptions.parse(Seq("--gradleConsole=Plain", "--gradleLogLevel=QUIET"))
 
-      parsed shouldBe Right(
-        ReplayOptions(Map("gradleProject" -> ":sample-agent", "gradleConsole" -> "Plain", "gradleLogLevel" -> "QUIET"))
-      )
+      parsed shouldBe Right(ReplayOptions(Map("gradleConsole" -> "Plain", "gradleLogLevel" -> "QUIET")))
       parsed.map(_.settingOverrides) shouldBe Right(Map.empty)
     }
 
@@ -39,34 +36,31 @@ class ReplayOptionsSpec extends AnyWordSpec with Matchers {
         Map(
           "agent" -> "sample",
           "days" -> "14",
-          "gradleProject" -> ":sample-agent",
           "gradleConsole" -> "Auto",
           "gradleLogLevel" -> "LIFECYCLE"
         )
       ).fromEngineer shouldBe Map("agent" -> "sample", "days" -> "14")
     }
 
-    "say that a screen can be drawn in place only under a quiet Gradle with the plain console, or without Gradle" in {
+    "say that a screen can be drawn in place only under a quiet Gradle with the plain console" in {
       def drawsInPlace(console: String, logLevel: String): Boolean =
         ReplayOptions(Map("gradleConsole" -> console, "gradleLogLevel" -> logLevel)).drawsInPlace
 
-      drawsInPlace(console = "Plain", logLevel = "QUIET") shouldBe true
-      drawsInPlace(console = "Auto", logLevel = "QUIET") shouldBe false
-      drawsInPlace(console = "Rich", logLevel = "QUIET") shouldBe false
-      drawsInPlace(console = "Plain", logLevel = "LIFECYCLE") shouldBe false
-      ReplayOptions(Map("agent" -> "sample")).drawsInPlace shouldBe true
+      Vector(
+        drawsInPlace(console = "Plain", logLevel = "QUIET"),
+        drawsInPlace(console = "plain", logLevel = "quiet"),
+        drawsInPlace(console = "Auto", logLevel = "QUIET"),
+        drawsInPlace(console = "Rich", logLevel = "QUIET"),
+        drawsInPlace(console = "Plain", logLevel = "LIFECYCLE")
+      ) shouldBe Vector(true, true, false, false, false)
     }
 
-    "give the command that shows the live panel, for the same module, agent and data root" in {
-      ReplayOptions(
-        Map("gradleProject" -> ":sample-agent", "agent" -> "sample", "from" -> "2026112712", "workers" -> "2")
-      ).watchCommand shouldBe "./gradlew -q --console=plain :sample-agent:replayWatch -Preplay.agent=sample"
-      ReplayOptions(
-        Map("gradleProject" -> ":", "agent" -> "sample", "dataRoot" -> "/tmp/replay-try")
-      ).watchCommand shouldBe
-        "./gradlew -q --console=plain :replayWatch -Preplay.agent=sample -Preplay.dataRoot=/tmp/replay-try"
-      ReplayOptions(Map("agent" -> "sample")).watchCommand shouldBe
-        "./gradlew -q --console=plain replayWatch -Preplay.agent=sample"
+    "not draw in place for a command that no Gradle task started, because it cannot know its terminal" in {
+      Vector(
+        ReplayOptions(Map("agent" -> "sample")),
+        ReplayOptions(Map("gradleConsole" -> "Plain")),
+        ReplayOptions(Map("gradleLogLevel" -> "QUIET"))
+      ).map(_.drawsInPlace) shouldBe Vector(false, false, false)
     }
 
     "refuse an option that looks like a secret" in {

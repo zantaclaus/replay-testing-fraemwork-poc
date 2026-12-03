@@ -38,8 +38,8 @@ class DataLayout @Inject() (replaySettings: ReplaySettings, replayAdapter: Repla
   def progressFile(session: String, hour: HourId, step: String): Path =
     unitDirectory(session = session, hour = hour).resolve(s"$step-progress.json")
 
-  // R16: the screen of a session, which the scheduler writes for the viewer.
-  def panelFile(session: String): Path = sessionDirectory(session).resolve(DataLayout.PanelFile)
+  // R16: the lines of a session. While the live panel has the terminal, they are only here.
+  def consoleLog(session: String): Path = sessionDirectory(session).resolve(DataLayout.ConsoleLogFile)
 
   def reportRoot: Path = replaySettings.reportRoot
 
@@ -62,5 +62,5 @@ object DataLayout {
   val GapsFile = "gaps.json"
   val ReportFile = "report.json"
   val ResourcesFile = "resources.csv"
-  val PanelFile = "panel.txt"
+  val ConsoleLogFile = "console.log"
 }

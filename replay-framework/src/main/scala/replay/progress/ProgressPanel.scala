@@ -37,7 +37,7 @@ final case class PanelState(
 )
 
 // R16, the panel: from the state of a session to the lines of one screen. See docs/7-live-progress.md, section 7.12.
-// It is pure, and it gives plain text: the viewer adds what draws the lines in place.
+// It is pure, and it gives plain text: PanelFrame adds what draws the lines in place.
 // S2: a screen is built from the numbers of the view, hour keys, the session id, the fixed words of this class and
 // of ProgressLines, and lines that the console has printed already.
 @Singleton
@@ -52,7 +52,6 @@ class ProgressPanel @Inject() (replaySettings: ReplaySettings, progressLines: Pr
   private val HoursInGroup = 6
   // A longer window shows this many days, from the first day that is not finished.
   private val MapDays = 14
-  private val EndedLabel = "ended"
 
   // The work of the session on this hour is done: it is replayed, or it is in the store when the session only pulls.
   private val Finished = '#'
@@ -78,9 +77,6 @@ class ProgressPanel @Inject() (replaySettings: ReplaySettings, progressLines: Pr
     val lines = Vector(header(state), Rule) ++ (blocks ++ end).reduce((above, below) => (above :+ "") ++ below)
     lines.map(_.take(Width).stripTrailing)
   }
-
-  // The last screen of a session says so in its last line. The viewer ends with it.
-  def ended(screen: Vector[String]): Boolean = screen.lastOption.exists(_.startsWith(label(EndedLabel)))
 
   private def header(state: PanelState): String = {
     val hours = if (state.window.size == 1) "1 hour" else s"${state.window.size} hours"
@@ -192,7 +188,7 @@ class ProgressPanel @Inject() (replaySettings: ReplaySettings, progressLines: Pr
   }
 
   private def ended(state: PanelState): String =
-    label(EndedLabel) + s"${clock(state.atMs)} · the session ran for " +
+    label("ended") + s"${clock(state.atMs)} · the session ran for " +
       progressLines.duration(state.atMs - state.startedAtMs)
 
   private def clock(atMs: Long): String =

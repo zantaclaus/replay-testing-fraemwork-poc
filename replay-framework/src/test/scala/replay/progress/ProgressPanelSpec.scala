@@ -366,9 +366,6 @@ class ProgressPanelSpec extends AnyWordSpec with Matchers {
       val last = panel.screen(replay.copy(atMs = at(1122), ended = true))
 
       last.takeRight(2) shouldBe Vector("", "ended       09:09:54 · the session ran for 18m 42s")
-      panel.ended(last) shouldBe true
-      panel.ended(panel.screen(replay)) shouldBe false
-      panel.ended(Vector.empty) shouldBe false
     }
 
     "cut every line at 110 characters, and keep the time of the screen in the first line" in {

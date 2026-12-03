@@ -1,5 +1,6 @@
 package replay.session
 
+import java.nio.file.Paths
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -7,16 +8,17 @@ import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicLong
 import java.util.logging.Level
 import org.mockito.ArgumentCaptor
-import org.mockito.ArgumentMatchers
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mockito
 import org.mockito.Mockito.atLeastOnce
 import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.scalatest.concurrent.Eventually
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.Millis
@@ -26,9 +28,11 @@ import org.scalatest.wordspec.AnyWordSpec
 import replay.TestLog
 import replay.TestSettings
 import replay.config.ReplayOptions
+import replay.logging.SessionLog
 import replay.model.HourId
 import replay.model.UnitProgress
-import replay.progress.PanelFile
+import replay.progress.PanelFrame
+import replay.progress.PanelTerminal
 import replay.progress.ProgressLines
 import replay.progress.ProgressPanel
 import replay.progress.ProgressReader
@@ -85,28 +89,46 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
   private val ReplayMarks =
     "            # replayed   r replaying   = in the store   p pulling   . waiting   ! stalled   x failed"
 
+  // How the Gradle task says that Gradle passes a screen on, and one of the ways in which it does not.
+  private val QuietAndPlain = Map("gradleConsole" -> "Plain", "gradleLogLevel" -> "QUIET")
+  private val NotQuiet = Map("gradleConsole" -> "Plain", "gradleLogLevel" -> "LIFECYCLE")
+  // What the mock of the frame gives for the two things that the reporter writes to the terminal.
+  private val Clear = "<an empty terminal>"
+  private val Frame = "<a screen, drawn in place>"
+  private val LogFile = Paths.get("/data/sessions").resolve(Session).resolve("console.log")
+
   // A reporter whose clock the spec moves by hand: every read and every screen is called here, with the time it
-  // should believe. Its own timer for the panel would fire after an hour. The launcher and the files are mocks. The
-  // numbers and the text are the real ones.
-  private final class Fixture(options: Map[String, String]) {
+  // should believe. Its own timer for the panel would fire after an hour. The launcher, the files, the terminal and
+  // the file of the lines are mocks. The numbers and the text are the real ones.
+  private final class Fixture(options: Map[String, String], gradle: Map[String, String]) {
+    // Most cases are about a session whose panel is on the terminal.
+    def this(options: Map[String, String]) = this(options = options, gradle = QuietAndPlain)
+
     private val settings = TestSettings.load(Map("progress.panelIntervalMs" -> "3600000") ++ options)
     private val lines = new ProgressLines()
     val clock = new HandClock
     val workerLauncher: WorkerLauncher = mock(classOf[WorkerLauncher])
     val progressReader: ProgressReader = mock(classOf[ProgressReader])
-    val panelFile: PanelFile = mock(classOf[PanelFile])
+    val panelFrame: PanelFrame = mock(classOf[PanelFrame])
+    val panelTerminal: PanelTerminal = mock(classOf[PanelTerminal])
+    val sessionLog: SessionLog = mock(classOf[SessionLog])
     val reporter = new ProgressReporter(
       replaySettings = settings,
-      replayOptions = ReplayOptions(Map("agent" -> "sample", "gradleProject" -> ":sample-agent")),
+      replayOptions = ReplayOptions(Map("agent" -> "sample") ++ gradle),
       clock = clock,
       workerLauncher = workerLauncher,
       progressReader = progressReader,
       progressView = new ProgressView(settings),
       progressLines = lines,
       progressPanel = new ProgressPanel(replaySettings = settings, progressLines = lines),
-      panelFile = panelFile
+      panelFrame = panelFrame,
+      panelTerminal = panelTerminal,
+      sessionLog = sessionLog
     )
     doReturn(Vector.empty).when(workerLauncher).runningWorkers
+    doReturn(Clear).when(panelFrame).clear
+    doReturn(Frame).when(panelFrame).draw(any(classOf[Vector[String]]))
+    doReturn(LogFile).when(sessionLog).file(Session)
 
     // The workers that run right now, and when they began. Each has the number of its hour as its process id.
     def running(startedSeconds: Long, workers: Vector[(String, HourId)]): Unit = {
@@ -174,11 +196,11 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
 
     def read(seconds: Long): Vector[(Level, String)] = printed(reporter.read(at(seconds)))
 
-    // The screen that the reporter wrote last.
+    // The screen that the reporter drew last.
     def lastScreen: Vector[String] = {
-      val written: ArgumentCaptor[Vector[String]] = ArgumentCaptor.forClass(classOf[Vector[String]])
-      verify(panelFile, atLeastOnce()).write(session = ArgumentMatchers.eq(Session), screen = written.capture())
-      written.getValue
+      val drawn: ArgumentCaptor[Vector[String]] = ArgumentCaptor.forClass(classOf[Vector[String]])
+      verify(panelFrame, atLeastOnce()).draw(drawn.capture())
+      drawn.getValue
     }
 
     // The screen of the panel at a moment.
@@ -332,8 +354,45 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
       }
     }
 
-    "say on the console how to start the live panel, and write the first screen at once" in {
-      val fixture = new Fixture(Map.empty)
+    "take the terminal when Gradle passes a screen on: the lines leave it, it is emptied, and the first screen " +
+      "is drawn at once" in {
+        val fixture = new Fixture(Map.empty)
+        val printed = fixture.printed {
+          fixture.reporter.start(
+            session = Session,
+            window = Vector(first, second, third),
+            toPull = Map(second -> 12000L, third -> 8000L),
+            toReplay = everyHour
+          )
+        }
+
+        try {
+          printed shouldBe Vector.empty
+          val order = Mockito.inOrder(fixture.sessionLog, fixture.panelTerminal)
+          order.verify(fixture.sessionLog).leaveTerminal()
+          order.verify(fixture.panelTerminal).write(Clear)
+          order.verify(fixture.panelTerminal).write(Frame)
+          order.verifyNoMoreInteractions()
+          fixture.lastScreen shouldBe Vector(
+            top("17:20:00 · 0 s"),
+            Rule,
+            "pulling     [....................]   0%   time left not known · 0 MB/s",
+            "            0 of 2 hours · 0 of 20,000 runs (0%) · 0.0 GB of rows",
+            "",
+            "replaying   [....................]   0%   time left not known",
+            "            0 of 3 hours · 0 of 30,000 runs (0%)",
+            "",
+            "changes     none yet",
+            "",
+            "hours       00     06     12     18",
+            "20261127                  =..",
+            ReplayMarks
+          )
+        } finally fixture.reporter.stop()
+      }
+
+    "print its lines, and say how to get the live panel, when Gradle would not pass a screen on" in {
+      val fixture = new Fixture(options = Map.empty, gradle = NotQuiet)
       val printed = fixture.printed {
         fixture.reporter.start(
           session = Session,
@@ -341,28 +400,47 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
           toPull = Map(second -> 12000L, third -> 8000L),
           toReplay = everyHour
         )
+        fixture.reporter.draw(atMs = at(5), ended = false)
+        fixture.reporter.stop()
       }
 
-      try {
-        printed shouldBe Vector(
-          Level.INFO -> "live panel  ./gradlew -q --console=plain :sample-agent:replayWatch -Preplay.agent=sample"
+      printed shouldBe Vector(
+        Level.INFO -> "live panel  start with ./gradlew -q --console=plain to see this session on one screen"
+      )
+      verifyNoInteractions(fixture.panelTerminal, fixture.sessionLog)
+    }
+
+    "not draw for a command that no Gradle task started, because it cannot know its terminal" in {
+      val fixture = new Fixture(options = Map.empty, gradle = Map.empty)
+      val printed = fixture.printed {
+        fixture.reporter.start(
+          session = Session,
+          window = Vector(first),
+          toPull = Map(first -> 10000L),
+          toReplay = Map.empty
         )
-        fixture.lastScreen shouldBe Vector(
-          top("17:20:00 · 0 s"),
-          Rule,
-          "pulling     [....................]   0%   time left not known · 0 MB/s",
-          "            0 of 2 hours · 0 of 20,000 runs (0%) · 0.0 GB of rows",
-          "",
-          "replaying   [....................]   0%   time left not known",
-          "            0 of 3 hours · 0 of 30,000 runs (0%)",
-          "",
-          "changes     none yet",
-          "",
-          "hours       00     06     12     18",
-          "20261127                  =..",
-          ReplayMarks
-        )
-      } finally fixture.reporter.stop()
+        fixture.reporter.stop()
+      }
+
+      printed.map(_._2.take(12)) shouldBe Vector("live panel  ")
+      verifyNoInteractions(fixture.panelTerminal, fixture.sessionLog)
+    }
+
+    "go on when a screen cannot be drawn, and still give the terminal back" in {
+      val fixture = new Fixture(Map.empty)
+      doThrow(new IllegalStateException("the terminal is gone")).when(fixture.panelTerminal).write(anyString())
+
+      fixture.reporter.start(
+        session = Session,
+        window = Vector(first),
+        toPull = Map(first -> 10000L),
+        toReplay = Map.empty
+      )
+      fixture.reporter.stop()
+
+      val order = Mockito.inOrder(fixture.sessionLog)
+      order.verify(fixture.sessionLog).leaveTerminal()
+      order.verify(fixture.sessionLog).backToTerminal()
     }
 
     "draw the counts of now between two reads, with the speeds and the time left of the last read" in {
@@ -436,35 +514,43 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
       }
     }
 
-    "write a last screen when the session ends, which says so" in {
-      val fixture = new Fixture(Map.empty)
-      fixture.reporter.start(
-        session = Session,
-        window = Vector(first, second, third),
-        toPull = Map.empty,
-        toReplay = Map(first -> 10000L)
-      )
-      fixture.reporter.replayed(hour = first, runs = 10000L, replayMs = 40000L)
-      fixture.clock.set(at(300))
-      fixture.reporter.stop()
+    "draw a last screen that says that the session has ended, then give the terminal back and say where the " +
+      "lines are" in {
+        val fixture = new Fixture(Map.empty)
+        fixture.reporter.start(
+          session = Session,
+          window = Vector(first, second, third),
+          toPull = Map.empty,
+          toReplay = Map(first -> 10000L)
+        )
+        fixture.reporter.replayed(hour = first, runs = 10000L, replayMs = 40000L)
+        fixture.clock.set(at(300))
+        clearInvocations(fixture.panelTerminal, fixture.sessionLog)
+        val printed = fixture.printed(fixture.reporter.stop())
 
-      fixture.lastScreen shouldBe Vector(
-        top("17:25:00 · 5m 00s"),
-        Rule,
-        "replaying   [####################] 100%   done",
-        "            1 of 1 hours · 10,000 of 10,000 runs (100%)",
-        "",
-        "changes     none yet",
-        "",
-        "hours       00     06     12     18",
-        "20261127                  #==",
-        ReplayMarks,
-        "",
-        "ended       17:25:00 · the session ran for 5m 00s"
-      )
-    }
+        val order = Mockito.inOrder(fixture.panelTerminal, fixture.sessionLog)
+        order.verify(fixture.panelTerminal).write(Frame)
+        order.verify(fixture.sessionLog).backToTerminal()
+        printed shouldBe Vector(
+          Level.INFO -> s"lines       the lines of this session are in $LogFile"
+        )
+        fixture.lastScreen shouldBe Vector(
+          top("17:25:00 · 5m 00s"),
+          Rule,
+          "replaying   [####################] 100%   done",
+          "            1 of 1 hours · 10,000 of 10,000 runs (100%)",
+          "",
+          "changes     none yet",
+          "",
+          "hours       00     06     12     18",
+          "20261127                  #==",
+          ReplayMarks,
+          "",
+          "ended       17:25:00 · the session ran for 5m 00s"
+        )
+      }
 
-    "write no screen and no line about the panel when the panel is turned off" in {
+    "draw no screen and print no line about the panel when the panel is turned off" in {
       val fixture = new Fixture(Map("progress.panelIntervalMs" -> "0"))
       val printed = fixture.printed {
         fixture.reporter.start(
@@ -477,10 +563,10 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
       }
 
       printed shouldBe Vector.empty
-      verify(fixture.panelFile, never()).write(session = anyString(), screen = any(classOf[Vector[String]]))
+      verifyNoInteractions(fixture.panelTerminal, fixture.sessionLog)
     }
 
-    "write no screen and no line about the panel for a session that has no hour to pull or to replay" in {
+    "draw no screen and print no line about the panel for a session that has no hour to pull or to replay" in {
       val fixture = new Fixture(Map.empty)
       val printed = fixture.printed {
         fixture.reporter.start(session = Session, window = Vector(first), toPull = Map.empty, toReplay = Map.empty)
@@ -488,10 +574,10 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
       }
 
       printed shouldBe Vector.empty
-      verify(fixture.panelFile, never()).write(session = anyString(), screen = any(classOf[Vector[String]]))
+      verifyNoInteractions(fixture.panelTerminal, fixture.sessionLog)
     }
 
-    "write the screen on its own timer once it is started, and no more once it is stopped" in {
+    "draw the screen on its own timer once it is started, and no more once it is stopped" in {
       val fixture = new Fixture(Map("progress.panelIntervalMs" -> "20"))
 
       fixture.reporter.start(
@@ -500,17 +586,12 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
         toPull = Map(first -> 10000L),
         toReplay = Map.empty
       )
-      try eventually(
-          verify(fixture.panelFile, Mockito.atLeast(5)).write(
-            session = anyString(),
-            screen = any(classOf[Vector[String]])
-          )
-        )
+      try eventually(verify(fixture.panelTerminal, Mockito.atLeast(5)).write(Frame))
       finally fixture.reporter.stop()
-      clearInvocations(fixture.panelFile)
+      clearInvocations(fixture.panelTerminal)
       Thread.sleep(200)
 
-      verify(fixture.panelFile, never()).write(session = anyString(), screen = any(classOf[Vector[String]]))
+      verify(fixture.panelTerminal, never()).write(anyString())
     }
 
     "not warn after a read that comes much too late" in {
@@ -621,7 +702,7 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
         Vector(Level.INFO -> "hour 2026112712 done (1/8) · 10,254 runs · match 95.95%")
     }
 
-    "print nothing and write no screen for a session it does not watch" in {
+    "print nothing and draw no screen for a session it does not watch" in {
       val fixture = new Fixture(Map.empty)
       fixture.running(startedSeconds = 0L, workers = Vector("sync" -> first))
 
@@ -630,7 +711,7 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
         fixture.reporter.pulled(hour = first, manifest = manifest(hour = first, runs = 10000L))
         fixture.reporter.draw(atMs = at(5), ended = false)
       } shouldBe Vector.empty
-      verify(fixture.panelFile, never()).write(session = anyString(), screen = any(classOf[Vector[String]]))
+      verifyNoInteractions(fixture.panelTerminal, fixture.sessionLog)
     }
 
     "read on its own timer once it is started, and no more once it is stopped" in {

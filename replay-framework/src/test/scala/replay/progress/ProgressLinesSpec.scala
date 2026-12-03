@@ -250,9 +250,11 @@ class ProgressLinesSpec extends AnyWordSpec with Matchers {
         "pre-checks  counting runs · 112 of 295 hours · 1,974,300 runs so far"
     }
 
-    "say how to start the live panel" in {
-      lines.livePanel("./gradlew -q --console=plain :sample-agent:replayWatch -Preplay.agent=sample") shouldBe
-        "live panel  ./gradlew -q --console=plain :sample-agent:replayWatch -Preplay.agent=sample"
+    "say how to get the live panel, and where the lines of a session are when the panel had the terminal" in {
+      lines.livePanel shouldBe
+        "live panel  start with ./gradlew -q --console=plain to see this session on one screen"
+      lines.sessionLog("/data/replay/sessions/20261203-134758-edfa/console.log") shouldBe
+        "lines       the lines of this session are in /data/replay/sessions/20261203-134758-edfa/console.log"
     }
 
     "give the parts of the totals one by one, for the panel" in {

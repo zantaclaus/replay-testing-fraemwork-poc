@@ -7,10 +7,9 @@
 val replayZone = providers.gradleProperty("replayZone").orElse("UTC")
 val replayOptions = providers.gradlePropertiesPrefixedBy("replay.")
 val testClasspath = the<SourceSetContainer>()["test"].runtimeClasspath
-// Where and how Gradle was started. replayWatch draws in place, which arrives only in quiet mode with the plain
-// console, and a session prints the command that starts replayWatch for its module.
+// How Gradle was started. A session draws its live panel in place, and that reaches the terminal only in quiet mode
+// with the plain console. The command itself cannot see its terminal, so the task tells it.
 val gradleStart = listOf(
-    "--gradleProject=${project.path}",
     "--gradleConsole=${gradle.startParameter.consoleOutput}",
     "--gradleLogLevel=${gradle.startParameter.logLevel}"
 )
@@ -22,8 +21,7 @@ mapOf(
     "replaySync" to ("replay.cli.ReplaySyncMain" to "Only fill the local store for a window. Nothing is replayed."),
     "replayReport" to ("replay.cli.ReplayReportMain" to "Write the reports of a session again, without replaying."),
     "replayProbe" to ("replay.cli.ReplayProbeMain" to "Measure how the fetch time depends on the batch size."),
-    "replayClean" to ("replay.cli.ReplayCleanMain" to "Delete old data, or sessions and packs on request."),
-    "replayWatch" to ("replay.cli.ReplayWatchMain" to "Show the session that runs on one screen. Needs -q --console=plain.")
+    "replayClean" to ("replay.cli.ReplayCleanMain" to "Delete old data, or sessions and packs on request.")
 ).forEach { (taskName, mainAndAbout) ->
     tasks.register<JavaExec>(taskName) {
         group = "replay"

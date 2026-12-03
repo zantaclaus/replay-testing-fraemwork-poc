@@ -23,26 +23,19 @@ final case class ReplayOptions(values: Map[String, String]) {
   // What the engineer asked for: the options without those that the Gradle tasks add. A session remembers these.
   def fromEngineer: Map[String, String] = values -- ReplayOptions.GradleStart
 
-  // Gradle passes on output that is drawn in place only in its quiet mode with the plain console. A command that
-  // was not started by a Gradle task has nothing in between.
+  // Gradle passes on output that is drawn in place only in its quiet mode with the plain console, and the Gradle
+  // tasks say how Gradle was started. A command that no Gradle task started cannot know its terminal, so it does
+  // not draw.
   def drawsInPlace: Boolean =
-    get(ReplayOptions.GradleConsole).forall(_.equalsIgnoreCase("plain")) &&
-      get(ReplayOptions.GradleLogLevel).forall(_.equalsIgnoreCase("quiet"))
-
-  // The command line that shows the live panel of the sessions of this agent, under the same data root.
-  def watchCommand: String = {
-    val task = get(ReplayOptions.GradleProject).fold("")(project => s"${project.stripSuffix(":")}:") + "replayWatch"
-    val passedOn = Vector("agent", "dataRoot").flatMap(name => get(name).map(value => s"-Preplay.$name=$value"))
-    (Vector("./gradlew", "-q", "--console=plain", task) ++ passedOn).mkString(" ")
-  }
+    get(ReplayOptions.GradleConsole).exists(_.equalsIgnoreCase("plain")) &&
+      get(ReplayOptions.GradleLogLevel).exists(_.equalsIgnoreCase("quiet"))
 }
 
 object ReplayOptions {
-  // Not given by the engineer: the Gradle tasks add where and how Gradle was started.
-  val GradleProject = "gradleProject"
+  // Not given by the engineer: the Gradle tasks add how Gradle was started.
   val GradleConsole = "gradleConsole"
   val GradleLogLevel = "gradleLogLevel"
-  private val GradleStart = Set(GradleProject, GradleConsole, GradleLogLevel)
+  private val GradleStart = Set(GradleConsole, GradleLogLevel)
 
   // Options that steer a command. They are not settings.
   private val CommandOptions = Set(

@@ -14,10 +14,12 @@ import replay.progress.HourDone
 import replay.progress.HourMovesAgain
 import replay.progress.HourReading
 import replay.progress.HourStalled
+import replay.logging.SessionLog
 import replay.progress.PanelChange
-import replay.progress.PanelFile
+import replay.progress.PanelFrame
 import replay.progress.PanelStage
 import replay.progress.PanelState
+import replay.progress.PanelTerminal
 import replay.progress.ProgressLines
 import replay.progress.ProgressPanel
 import replay.progress.ProgressReader
@@ -31,7 +33,9 @@ import scala.util.Try
 
 // R16, in the scheduler JVM: on a timer it reads what the workers report, and prints the progress of the session.
 // It is the one printer of progress lines and hour lines, so the lines of a heartbeat always stay together.
-// On a second, shorter timer it writes the same progress as one screen, for the viewer in a second terminal.
+// The live panel: when Gradle passes a screen on, it draws the same progress as one screen on a second, shorter
+// timer, in place on the terminal of the session. The lines then go to the file of the session only, until the last
+// screen is drawn. See docs/7-live-progress.md, section 7.12.
 // R12: it only reads the workers, and a read or a screen that fails never stops the session.
 @Singleton
 class ProgressReporter @Inject() (
@@ -43,7 +47,9 @@ class ProgressReporter @Inject() (
     progressView: ProgressView,
     progressLines: ProgressLines,
     progressPanel: ProgressPanel,
-    panelFile: PanelFile
+    panelFrame: PanelFrame,
+    panelTerminal: PanelTerminal,
+    sessionLog: SessionLog
 ) extends Logging {
 
   import ProgressReporter.Watched
@@ -93,9 +99,11 @@ class ProgressReporter @Inject() (
       readIntervalMs,
       TimeUnit.MILLISECONDS
     )
-    if (drawsPanel) {
-      log.info(progressLines.livePanel(replayOptions.watchCommand))
-      // The first screen is there when the session starts, so a viewer never waits for it.
+    if (onTerminal) {
+      // The lines before the panel are printed, and the terminal is cleared after them: both go to the same stream.
+      sessionLog.leaveTerminal()
+      Try(panelTerminal.write(panelFrame.clear))
+      // The first screen is there when the session starts, and not only after the first interval.
       Try(draw(atMs = clock.millis(), ended = false))
       scheduled.scheduleAtFixedRate(
         () => {
@@ -106,20 +114,28 @@ class ProgressReporter @Inject() (
         panelIntervalMs,
         TimeUnit.MILLISECONDS
       )
-    }
+    } else if (hasPanel) log.info(progressLines.livePanel)
     timer = Some(scheduled)
   }
 
-  // The last screen says that the session has ended, so that the viewer ends too.
+  // The last screen says that the session has ended. It stays on the terminal, and the lines that the command
+  // prints after it come under it. The first of them says where the lines of the session are.
   def stop(): Unit = synchronized {
     timer.foreach(_.shutdown())
     timer = None
-    if (drawsPanel) Try(draw(atMs = clock.millis(), ended = true))
+    if (onTerminal) {
+      Try(draw(atMs = clock.millis(), ended = true))
+      sessionLog.backToTerminal()
+      watched.foreach(now => log.info(progressLines.sessionLog(sessionLog.file(now.session).toString)))
+    }
     watched = None
   }
 
   // A session with nothing to pull and nothing to replay ends at once, and has nothing to show.
-  private def drawsPanel: Boolean = panelIntervalMs > 0 && watched.exists(_.planned.values.exists(_.nonEmpty))
+  private def hasPanel: Boolean = panelIntervalMs > 0 && watched.exists(_.planned.values.exists(_.nonEmpty))
+
+  // The panel is drawn only when Gradle passes it on to the terminal. Without that the session prints its lines.
+  private def onTerminal: Boolean = hasPanel && replayOptions.drawsInPlace
 
   // The pack of this hour is in the store.
   def pulled(hour: HourId, manifest: PackManifest): Unit = synchronized {
@@ -203,10 +219,10 @@ class ProgressReporter @Inject() (
     progressLines.inFlight(view).foreach(line => log.info(line))
   }
 
-  // One screen of the panel. The timer calls it. The counts are those of now, and the speeds, the time left and the
-  // state of every hour are those of the last read.
+  // One screen of the panel, on the terminal. The timer calls it. The counts are those of now, and the speeds, the
+  // time left and the state of every hour are those of the last read.
   private[session] def draw(atMs: Long, ended: Boolean): Unit = synchronized {
-    watched.foreach { now =>
+    watched.filter(_ => onTerminal).foreach { now =>
       val running = workerLauncher.runningWorkers.filter(_.session == now.session)
       val stages = Stage.all.map { stage =>
         stage -> PanelStage(
@@ -231,7 +247,7 @@ class ProgressReporter @Inject() (
           ended = ended
         )
       )
-      panelFile.write(session = now.session, screen = screen)
+      panelTerminal.write(panelFrame.draw(screen))
     }
   }
 

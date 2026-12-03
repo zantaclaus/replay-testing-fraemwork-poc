@@ -9,6 +9,7 @@ import replay.store.PackManifest
 
 // R16, the text: from the numbers to the lines on the console. See docs/7-live-progress.md, section 7.6.
 // S2: a line is built from counts, sizes, times, hour keys and the fixed words of this class, and from nothing else.
+// The one line with a path names the file of the session's own lines.
 // Every number is written for Locale.ROOT, so a line reads the same on a machine that is set to another language.
 @Singleton
 class ProgressLines @Inject() () {
@@ -107,8 +108,15 @@ class ProgressLines @Inject() () {
       duration(event.silentMs)
     )
 
-  // The command that shows the session on one screen, in a second terminal.
-  def livePanel(command: String): String = labelled(label = "live panel", parts = Vector(command))
+  // For a session that prints lines because Gradle would not pass a screen on: how to get the live panel.
+  val livePanel: String = labelled(
+    label = "live panel",
+    parts = Vector("start with ./gradlew -q --console=plain to see this session on one screen")
+  )
+
+  // For a session whose panel had the terminal: where its lines are.
+  def sessionLog(file: String): String =
+    labelled(label = "lines", parts = Vector(s"the lines of this session are in $file"))
 
   def counting(hoursCounted: Int, hoursTotal: Int, runs: Long): String =
     labelled(
