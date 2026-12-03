@@ -141,7 +141,7 @@ class ProgressReporter @Inject() (
 
   private def heartbeat(view: StageView): Unit = {
     log.info(progressLines.totals(view))
-    progressLines.inFlight(view).foreach(hours => log.info(hours))
+    progressLines.inFlight(view).foreach(line => log.info(line))
   }
 
   private def reading(now: Watched, stage: Stage, running: Vector[RunningWorker], atMs: Long): StageReading = {

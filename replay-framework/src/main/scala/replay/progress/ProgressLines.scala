@@ -3,6 +3,7 @@ package replay.progress
 import com.google.inject.Inject
 import com.google.inject.Singleton
 import java.util.Locale
+import replay.config.ReplaySettings
 import replay.model.HourId
 import replay.model.UnitProgress
 import replay.store.PackManifest
@@ -11,13 +12,16 @@ import replay.store.PackManifest
 // S2: a line is built from counts, sizes, times, hour keys and the fixed words of this class, and from nothing else.
 // Every number is written for Locale.ROOT, so a line reads the same on a machine that is set to another language.
 @Singleton
-class ProgressLines @Inject() () {
+class ProgressLines @Inject() (replaySettings: ReplaySettings) {
 
   private val BytesPerMb = 1024.0 * 1024
   private val BytesPerGb = BytesPerMb * 1024
   // An hour under this size is given in MB, so that a small window does not read "0.00 GB".
   private val SmallHourBytes = 0.1 * BytesPerGb
   private val Separator = " · "
+  private val InFlightLabel = "in flight"
+  // A bar is drawn with plain characters, so that it reads the same on a console that is not UTF-8.
+  private val BarWidth = 20
 
   def totals(view: StageView): String = {
     val failed = Some("%,d failed".formatLocal(Locale.ROOT, view.hoursFailed)).filter(_ => view.hoursFailed > 0)
@@ -45,9 +49,13 @@ class ProgressLines @Inject() () {
     labelled(label = view.stage.label, parts = parts.flatten)
   }
 
-  // None when no hour is in flight: there is nothing to show then.
-  def inFlight(view: StageView): Option[String] =
-    Some(view.inFlight.map(hour)).filter(_.nonEmpty).map(hours => labelled(label = "in flight", parts = hours))
+  // The hours in flight: all on one line, or with the style "bars" a line with a bar for every hour.
+  // No line when no hour is in flight: there is nothing to show then.
+  def inFlight(view: StageView): Vector[String] =
+    if (replaySettings.progress.bars)
+      view.inFlight.map(hour => labelled(label = InFlightLabel, parts = Vector(hourWithBar(hour))))
+    else if (view.inFlight.nonEmpty) Vector(labelled(label = InFlightLabel, parts = view.inFlight.map(hour)))
+    else Vector.empty
 
   def pulled(hour: HourId, manifest: PackManifest, order: Int, total: Int): String = {
     val sizes =
@@ -129,19 +137,27 @@ class ProgressLines @Inject() () {
     }
   }
 
-  private def hour(view: HourView): String = {
-    val share = view.phase match {
-      case UnitProgress.Starting => UnitProgress.Starting
-      case UnitProgress.Finishing => UnitProgress.Finishing
-      case _ => "%d%%".formatLocal(Locale.ROOT, view.percent)
-    }
-    val state = view.state match {
-      case HourState.Normal => ""
-      case HourState.Slow => " slow"
-      case HourState.Quiet(silentMs) => s" quiet ${duration(silentMs)}"
-      case HourState.Stalled(silentMs) => s" STALLED ${duration(silentMs)}"
-    }
-    s"${view.hour.key} $share$state"
+  private def hour(view: HourView): String =
+    s"${view.hour.key} ${share(view = view, pattern = "%d%%")}${state(view)}"
+
+  // The share is as wide for every hour, so that the lines of a heartbeat stand in columns.
+  private def hourWithBar(view: HourView): String = {
+    val filled = view.percent * BarWidth / 100
+    val bar = "#" * filled + "." * (BarWidth - filled)
+    s"${view.hour.key} [$bar] ${share(view = view, pattern = "%3d%%")}${state(view)}"
+  }
+
+  private def share(view: HourView, pattern: String): String = view.phase match {
+    case UnitProgress.Starting => UnitProgress.Starting
+    case UnitProgress.Finishing => UnitProgress.Finishing
+    case _ => pattern.formatLocal(Locale.ROOT, view.percent)
+  }
+
+  private def state(view: HourView): String = view.state match {
+    case HourState.Normal => ""
+    case HourState.Slow => " slow"
+    case HourState.Quiet(silentMs) => s" quiet ${duration(silentMs)}"
+    case HourState.Stalled(silentMs) => s" STALLED ${duration(silentMs)}"
   }
 
   private def duration(millis: Long): String = {

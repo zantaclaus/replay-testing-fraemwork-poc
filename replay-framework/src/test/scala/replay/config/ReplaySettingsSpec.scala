@@ -44,7 +44,8 @@ class ReplaySettingsSpec extends AnyWordSpec with Matchers {
       intervalSeconds = 30,
       workerIntervalMs = 2000L,
       stalledAfterSeconds = 120,
-      slowBelow = 0.5
+      slowBelow = 0.5,
+      bars = false
     ),
     warehouse = WarehouseSettings(
       url = "",
@@ -153,6 +154,18 @@ class ReplaySettingsSpec extends AnyWordSpec with Matchers {
 
     "delete a pack after its replay when nothing is retained" in {
       load(options = Map("retain" -> "none")) shouldBe Right(defaults.copy(retainPacks = false))
+    }
+
+    "draw a bar for every hour in flight when the progress style is bars" in {
+      load(options = Map("progressStyle" -> "bars")) shouldBe
+        Right(defaults.copy(progress = defaults.progress.copy(bars = true)))
+      load(options = Map("progressStyle" -> "lines")) shouldBe Right(defaults)
+    }
+
+    "refuse a progress style it does not know" in {
+      load(options = Map("progressStyle" -> "spinner")) shouldBe Left(
+        ReplayError.Setup("bad settings: requirement failed: replay.progress.style must be one of lines, bars")
+      )
     }
 
     "refuse a retain mode it does not know" in {

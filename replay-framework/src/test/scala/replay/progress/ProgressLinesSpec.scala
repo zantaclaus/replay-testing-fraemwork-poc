@@ -4,6 +4,7 @@ import java.util.Locale
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import replay.TestLocale
+import replay.TestSettings
 import replay.model.HourId
 import replay.model.UnitProgress
 import replay.store.PackManifest
@@ -13,7 +14,8 @@ class ProgressLinesSpec extends AnyWordSpec with Matchers {
 
   private val BytesPerMb = 1024L * 1024
   private val BytesPerGb = BytesPerMb * 1024
-  private val lines = new ProgressLines()
+  private val lines = new ProgressLines(TestSettings.load())
+  private val withBars = new ProgressLines(TestSettings.load(Map("progressStyle" -> "bars")))
 
   private def hour(key: String): HourId = HourId.parse(key).toOption.get
 
@@ -145,7 +147,7 @@ class ProgressLinesSpec extends AnyWordSpec with Matchers {
     }
 
     "show every hour in flight with its share" in {
-      lines.inFlight(pulling) shouldBe Some(
+      lines.inFlight(pulling) shouldBe Vector(
         "in flight   2026112714 80% · 2026112715 67% · 2026112716 9% · 2026112717 0%"
       )
     }
@@ -161,9 +163,17 @@ class ProgressLinesSpec extends AnyWordSpec with Matchers {
         )
       )
 
-      lines.inFlight(states) shouldBe Some(
+      lines.inFlight(states) shouldBe Vector(
         "in flight   2026112716 48% quiet 30 s · 2026112717 41% quiet 1m 30s · 2026112718 31% slow · " +
           "2026112719 13% STALLED 2m 00s · 2026112720 2% STALLED 1h 05m"
+      )
+      // With bars, the word of an hour stands after its share.
+      withBars.inFlight(states) shouldBe Vector(
+        "in flight   2026112716 [#########...........]  48% quiet 30 s",
+        "in flight   2026112717 [########............]  41% quiet 1m 30s",
+        "in flight   2026112718 [######..............]  31% slow",
+        "in flight   2026112719 [##..................]  13% STALLED 2m 00s",
+        "in flight   2026112720 [....................]   2% STALLED 1h 05m"
       )
     }
 
@@ -177,13 +187,35 @@ class ProgressLinesSpec extends AnyWordSpec with Matchers {
         )
       )
 
-      lines.inFlight(phases) shouldBe Some(
+      lines.inFlight(phases) shouldBe Vector(
         "in flight   2026112716 starting · 2026112717 starting quiet 30 s · 2026112718 finishing · 2026112719 7%"
+      )
+      withBars.inFlight(phases) shouldBe Vector(
+        "in flight   2026112716 [....................] starting",
+        "in flight   2026112717 [....................] starting quiet 30 s",
+        "in flight   2026112718 [###################.] finishing",
+        "in flight   2026112719 [#...................]   7%"
       )
     }
 
     "have no line of hours in flight when none is" in {
-      lines.inFlight(pulling.copy(inFlight = Vector.empty)) shouldBe None
+      lines.inFlight(pulling.copy(inFlight = Vector.empty)) shouldBe Vector.empty
+      withBars.inFlight(pulling.copy(inFlight = Vector.empty)) shouldBe Vector.empty
+    }
+
+    "give every hour in flight a line of its own with a bar, when bars are asked for" in {
+      // A bar has 20 places and is rounded down like the share: 80% fills 16, 9% fills 1, 0% and 4% fill none.
+      val low =
+        pulling.copy(inFlight = pulling.inFlight :+ inFlight(key = "2026112718", percent = 4, state = HourState.Normal))
+
+      withBars.inFlight(low) shouldBe Vector(
+        "in flight   2026112714 [################....]  80%",
+        "in flight   2026112715 [#############.......]  67%",
+        "in flight   2026112716 [#...................]   9%",
+        "in flight   2026112717 [....................]   0%",
+        "in flight   2026112718 [....................]   4%"
+      )
+      withBars.totals(pulling) shouldBe lines.totals(pulling)
     }
 
     "say that an hour is pulled: its place, its runs, its rows before and after compression, and its time" in {

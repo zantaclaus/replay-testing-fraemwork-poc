@@ -62,7 +62,7 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
       workerLauncher = workerLauncher,
       progressReader = progressReader,
       progressView = new ProgressView(settings),
-      progressLines = new ProgressLines()
+      progressLines = new ProgressLines(settings)
     )
     doReturn(Vector.empty).when(workerLauncher).runningWorkers
 
@@ -165,6 +165,25 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
               "119 MB/s · about 4 min left"),
             Level.INFO -> "in flight   2026112712 20% · 2026112713 0%"
           )
+        )
+      }
+    }
+
+    "print a line with a bar for every hour in flight, after the totals, when bars are asked for" in {
+      val fixture = new Fixture(Map("progressStyle" -> "bars"))
+      fixture.watching(toPull = everyHour, toReplay = everyHour) {
+        fixture.running(startedSeconds = 0L, workers = Vector("sync" -> first, "sync" -> second))
+        fixture.pulling(hour = first, seconds = 5, runsDone = 0L, bytes = 0L)
+        fixture.pulling(hour = second, seconds = 5, runsDone = 0L, bytes = 0L)
+        fixture.read(5)
+        fixture.pulling(hour = first, seconds = 35, runsDone = 2000L, bytes = 2500000000L)
+        fixture.pulling(hour = second, seconds = 35, runsDone = 0L, bytes = 1250000000L)
+
+        fixture.read(35) shouldBe Vector(
+          Level.INFO -> ("pulling     0 of 3 hours · 2,000 of 30,000 runs (6%) · 3.5 GB of rows · 107 runs/s · " +
+            "119 MB/s · about 4 min left"),
+          Level.INFO -> "in flight   2026112712 [####................]  20%",
+          Level.INFO -> "in flight   2026112713 [....................]   0%"
         )
       }
     }
