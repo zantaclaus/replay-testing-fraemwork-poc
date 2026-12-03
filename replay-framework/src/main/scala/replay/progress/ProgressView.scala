@@ -225,7 +225,11 @@ class ProgressView @Inject() (replaySettings: ReplaySettings) {
       )
       // A read that finds no file keeps what the screen showed of the hour before.
       before.filter(_ => hour.progress.isEmpty).getOrElse(
-        hourView(hour = counted, state = before.fold[HourState](HourState.Normal)(_.state))
+        hourView(
+          hour = counted,
+          state =
+            before.fold[HourState](HourState.Normal)(shown => stateNow(shown = shown, runsDone = counted.runsDone))
+        )
       )
     }
     StageView(
@@ -243,6 +247,13 @@ class ProgressView @Inject() (replaySettings: ReplaySettings) {
       inFlight = inFlight,
       events = Vector.empty
     )
+  }
+
+  // An hour that counts runs again is silent no more. The screen must not call it stalled next to a count that
+  // rises, so it does not wait for the next read. The line that says that the hour moves again comes with that read.
+  private def stateNow(shown: HourView, runsDone: Long): HourState = shown.state match {
+    case _: HourState.Quiet | _: HourState.Stalled if runsDone > shown.runsDone => HourState.Normal
+    case state => state
   }
 
   // A read is silent when the worker wrote its file again and counted nothing new, or when it writes no more.

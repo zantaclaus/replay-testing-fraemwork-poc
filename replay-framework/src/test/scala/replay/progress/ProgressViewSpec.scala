@@ -715,7 +715,7 @@ class ProgressViewSpec extends AnyWordSpec with Matchers {
       history.hours.keySet shouldBe Set(first)
     }
 
-    "refresh the counts between two reads, and keep the speeds, the time left and the states of the last read" in {
+    "refresh the counts between two reads, and keep the speeds and the time left of the last read" in {
       // The last read, at 60 s: one hour is pulled, the second is quiet, and the third has just begun.
       val last = StageView(
         stage = Stage.Pull,
@@ -792,14 +792,14 @@ class ProgressViewSpec extends AnyWordSpec with Matchers {
         secondsLeft = Some(708L),
         stalledHours = 0,
         inFlight = Vector(
-          // Whether the hour is still quiet is for the next read to say.
+          // An hour that has counted runs since the last read is quiet no more.
           HourView(
             hour = second,
             phase = "pulling",
             percent = 49,
             runsDone = 6000L,
             runsTotal = 12231L,
-            state = HourState.Quiet(30000L)
+            state = HourState.Normal
           ),
           HourView(
             hour = third,
@@ -881,6 +881,37 @@ class ProgressViewSpec extends AnyWordSpec with Matchers {
       refreshed.inFlight shouldBe Vector(stalled)
       refreshed.stalledHours shouldBe 1
       refreshed.runsDone shouldBe 4000L
+    }
+
+    "keep the state of an hour that counts nothing new, and drop it when the hour counts runs again" in {
+      val stalled = HourView(
+        hour = first,
+        phase = "pulling",
+        percent = 40,
+        runsDone = 4000L,
+        runsTotal = 10000L,
+        state = HourState.Stalled(150000L)
+      )
+      val last = progressView.refresh(last = None, reading = pull(at(300))).copy(
+        stalledHours = 1,
+        inFlight = Vector(stalled)
+      )
+
+      // The worker writes its file again with the same counts: the hour is as silent as the last read found it.
+      val silent = progressView.refresh(
+        last = Some(last),
+        reading = oneHour(seconds = 310, progress = written(seconds = 310, runsDone = 4000L))
+      )
+      // A batch arrives: the screen shows the new count, and no longer says that the hour is stalled.
+      val moves = progressView.refresh(
+        last = Some(last),
+        reading = oneHour(seconds = 320, progress = written(seconds = 320, runsDone = 4500L))
+      )
+
+      silent.inFlight shouldBe Vector(stalled)
+      silent.stalledHours shouldBe 1
+      moves.inFlight shouldBe Vector(stalled.copy(percent = 45, runsDone = 4500L, state = HourState.Normal))
+      moves.stalledHours shouldBe 0
     }
   }
 }
