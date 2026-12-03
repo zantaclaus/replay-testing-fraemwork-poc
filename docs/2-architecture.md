@@ -295,7 +295,6 @@ Store size is `raw bytes / compression ratio`:
 | How often a worker writes its progress file | `replay.progress.workerIntervalMs` | none | 2000 |
 | Silence after which an hour is stalled (R16) | `replay.progress.stalledAfterSeconds` | `-Preplay.stalledAfterSeconds` | 120 |
 | Share of the usual speed under which an hour is slow | `replay.progress.slowBelow` | none | 0.5 |
-| How the hours in flight are printed | `replay.progress.style` | `-Preplay.progressStyle` | `lines`: all on one line. `bars` gives every hour a line with a bar |
 
 The N2 cap is enforced in one place: the scheduler starts at most that many sync workers, and each worker has exactly one connection.
 
@@ -390,7 +389,7 @@ The requirements themselves are in [0-requirements.md](0-requirements.md).
 | R13 | Resource evidence | The scheduler samples its heap, the summed RSS of all JVMs and disk use every 5 s. Workers sample their heap every 2 s. Shown as inline SVG charts. |
 | R14 | Pre-checks | Before any pull: every hour has data, free disk covers the projected store growth plus staging plus 20%. |
 | R15 | Cleanup | No raw rows on disk. Staging removed on every outcome and on interrupt. 7-day sweep. `replayClean`. |
-| R16 | Live progress | A progress file per worker, read by the scheduler on a timer. Two lines every 30 s, a line when an hour is pulled, a warning when an hour sends nothing for 2 minutes (2.4, [7-live-progress.md](7-live-progress.md)). |
+| R16 | Live progress | A progress file per worker, read by the scheduler on a timer. Every 30 s a totals line and a line with a bar for every hour in flight, a line when an hour is pulled, a warning when an hour sends nothing for 2 minutes (2.4, [7-live-progress.md](7-live-progress.md)). |
 | N1 | Speed | Pull once, larger batches, more replay workers, replay while syncing (2.9). |
 | N2 | Warehouse load | One setting, enforced by the scheduler (2.11). |
 | N3 | Memory | Fixed 1 GB heap per JVM, streaming everywhere (2.10). |

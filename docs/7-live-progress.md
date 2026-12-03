@@ -9,10 +9,10 @@ Read [2-architecture.md, section 2.4](2-architecture.md#24-process-model) first 
 The design in short:
 
 - **Workers report counts.** Every worker writes a small file every 2 seconds: the rows, bytes and runs it has so far.
-- **The scheduler prints them.** Every 30 seconds it reads these files and prints two lines: the totals of the pull, and the hours in flight. The first lines come after 5 seconds.
+- **The scheduler prints them.** Every 30 seconds it reads these files and prints the totals of the pull, and a line with a bar for every hour in flight. The first lines come after 5 seconds.
 - **Silence gets a name.** An hour with no new data for 2 minutes is reported as `STALLED`, with the time it has been silent. The tool reports it and does not stop it.
 - **The constraints hold.** Whole lines only, counts only (S2), and no new warehouse query (N2).
-- **The size of the change:** 7 new source files, 13 changed classes, 5 settings, one new requirement (R16). The interface to the warehouse does not change.
+- **The size of the change:** 7 new source files, 13 changed classes, 4 settings, one new requirement (R16). The interface to the warehouse does not change.
 
 ## 7.1 The problem
 
@@ -67,10 +67,10 @@ Gradle's own status line shows that the task runs, and for how long. It cannot s
 
 | Question | What answers it on the console |
 |---|---|
-| Is it working at all? | Two lines at least every 30 seconds. `MB/s` counts the bytes of the last 30 seconds, and bytes arrive row by row |
+| Is it working at all? | A totals line and the lines of the hours in flight, at least every 30 seconds. `MB/s` counts the bytes of the last 30 seconds, and bytes arrive row by row |
 | How far is it? | Hours pulled of hours to pull. Runs pulled of the runs the pre-check counted, with a percentage. Bytes received |
 | How fast is it, and how long will it take? | Runs per second, MB per second, and an estimate of the time left |
-| Which hours are in flight? | Each hour that is being pulled, with its own percentage |
+| Which hours are in flight? | Each hour that is being pulled has a line of its own, with a bar and its percentage |
 | Is it slow, or is it stuck? | A slow pull still moves: its numbers grow, only more slowly. A stuck pull does not move: the hour is marked `quiet` and then `STALLED`, with the time it has been silent. A stalled hour gets a warning line that says where the silence is |
 
 ## 7.3 What is known without a new query
@@ -94,7 +94,7 @@ The four decisions of this design are in [3-decisions.md](3-decisions.md), each 
 | Decision | Question | Choice |
 |---|---|---|
 | [D16](3-decisions.md#d16-how-the-progress-of-a-worker-reaches-the-console) | How does the progress of a worker reach the console? | The worker writes a small progress file, and the scheduler reads it on a timer |
-| [D17](3-decisions.md#d17-what-the-console-prints-and-when) | What does the console print, and when? | Two lines on a timer (the totals, and the hours in flight), and a line at once when something changes. Every 30 seconds, the first lines after 5 seconds. As a choice, the hours in flight get a line with a bar each |
+| [D17](3-decisions.md#d17-what-the-console-prints-and-when) | What does the console print, and when? | On a timer: a totals line, and a line with a bar for every hour in flight. At once: a line when something changes. Every 30 seconds, the first lines after 5 seconds |
 | [D18](3-decisions.md#d18-how-slow-and-stalled-are-told-apart) | How are slow and stalled told apart? | Fixed limits, one setting each. Stalled: no new data for 2 minutes. Slow: under half the speed of the other hours |
 | [D19](3-decisions.md#d19-what-the-tool-does-about-a-stalled-hour) | What does the tool do about a stalled hour? | It only reports it. What ends a stalled hour stays as it was |
 
@@ -108,7 +108,7 @@ The four decisions of this design are in [3-decisions.md](3-decisions.md), each 
  | RunSource -> PackAssembler     |                   | ProgressReporter   timer, 30 s    |
  |   counts every row and batch   |                   |   ProgressReader   read the files |
  |            |                   |   units/<hour>/   |   ProgressView     speed, time    |     pulling    2 of 8 hours ...
- |            v                   | sync-progress.json|                    left, states   | --> in flight  2026112714 80% ...
+ |            v                   | sync-progress.json|                    left, states   | --> in flight  2026112714 [####...
  | WorkerProgress  timer, 2 s ----+-----------------> |   ProgressLines    numbers to     |     hour 2026112716 pull STALLED ...
  |                                |  (replaced in     |                    text           |
  +--------------------------------+   one step)       |                                   |
@@ -151,19 +151,19 @@ The file holds counts, an hour key and fixed words. It has no field for free tex
 | MB/s | Bytes received since the line before, divided by the time since then. This is the number that shows the pull is alive right now |
 | runs/s | The bytes received in the last 2 minutes, counted in runs, per second. A run counts as the average size of the runs written so far in this session (`bytesDone` by `runsDone`) |
 | Time left | Runs still to pull, divided by runs/s. It is shown with runs/s, once the stage has run for 30 seconds and the first batch is written. Before that, and when the speed is under 0.5 runs/s, the line says `time left not known`. It is given in whole minutes, and from one hour on as `about 4 h 23 min left` |
-| An hour in flight | Its key and the share of its runs that is done: `runsDone` of the pre-check's count for a pull, of `runsTotal` for a replay. Shares are rounded down, so an hour never shows 100% before it is done. Instead of the share it shows `starting` while the worker has not reported yet, and `finishing` in that phase |
+| An hour in flight | Its key and the share of its runs that is done: `runsDone` of the pre-check's count for a pull, of `runsTotal` for a replay. The share is shown twice: as a bar of 20 places and as a number. Both are rounded down, so an hour never shows 100% or a full bar before it is done. Instead of the number it shows `starting` while the worker has not reported yet, and `finishing` in that phase |
 
 - **The speed is measured in bytes and shown in runs.** Runs are written a batch at a time. A speed that counts written runs is 0 for half a minute and then jumps, and in the first minutes it is far too low. Bytes do not have that problem.
 - **Time left is an estimate.** It assumes the speed of the last 2 minutes. The last hours of a window run with fewer than 4 streams, so the end can differ.
 - **A stalled hour is left out of the time left,** and the line says so: `about 4 min left (1 hour stalled)`. When only stalled hours remain, it says `time left not known (1 hour stalled)`.
 - **The replay has the same numbers, without bytes.** Its speed is the runs replayed in the last 2 minutes, per second. Hours that a resumed session finds finished count as replayed from the start.
-- **One printer.** The reporter prints every progress line and every hour line, one after the other. So the two lines of a heartbeat always stay together.
+- **One printer.** The reporter prints every progress line and every hour line, one after the other. So the lines of a heartbeat always stay together.
 
 ### Slow and stalled
 
 "Data" means: a row received, a batch written or a step to the next phase for a pull, and a run replayed for a replay. The scheduler compares the file of each hour with the one it read 30 seconds before.
 
-| State | Rule | Shown as | What the tool does |
+| State | Rule | Shown after the bar | What the tool does |
 |---|---|---|---|
 | Normal | New data since the line before | `62%` | Nothing |
 | Quiet | No new data since the line before, for less than 2 minutes | `62% quiet 30 s` | Nothing. A query that starts is silent for a while |
@@ -188,9 +188,8 @@ Every limit is one setting, as everywhere else.
 | `replay.progress.workerIntervalMs` | none | 2000 | How often a worker writes its file |
 | `replay.progress.stalledAfterSeconds` | `-Preplay.stalledAfterSeconds` | 120 | No new data for this long: the hour is stalled |
 | `replay.progress.slowBelow` | none | 0.5 | Under this share of the usual speed, an hour is slow |
-| `replay.progress.style` | `-Preplay.progressStyle` | `lines` | How the hours in flight are printed. `lines` puts all of them on one line. `bars` gives every hour a line of its own with a bar (section 7.6) |
 
-Refused at start-up: an interval below 0, a `workerIntervalMs` or a `stalledAfterSeconds` below 1, a `slowBelow` outside 0 to 1, and a style that is not `lines` or `bars`. With a `slowBelow` of 0, no hour is called slow.
+Refused at start-up: an interval below 0, a `workerIntervalMs` or a `stalledAfterSeconds` below 1, and a `slowBelow` outside 0 to 1. With a `slowBelow` of 0, no hour is called slow.
 
 The interval of the lines should stay well above the interval of the workers. To try a line every second, also set `replay.progress.workerIntervalMs` to a few hundred milliseconds.
 
@@ -198,7 +197,7 @@ The interval of the lines should stay well above the interval of the workers. To
 
 | Constraint | How |
 |---|---|
-| Whole lines (Gradle `JavaExec`) | Every update is a line through the logging helper. Nothing is drawn again in place. The output reads the same in a terminal, under Gradle and in a file |
+| Whole lines (Gradle `JavaExec`) | Every update is a line through the logging helper. A bar is plain characters on such a line, and it is printed again at every interval. Nothing is drawn again in place. The output reads the same in a terminal, under Gradle and in a file |
 | Counts only (S2) | The file has number fields, an hour key and fixed words. The console prints only what is built from them. The text of a worker never reaches the console: a failed hour names its step log, as before |
 | No new query (N2) | Section 7.3 |
 | Data stays local (S1) | The file is in the session folder, under the data root |
@@ -218,57 +217,86 @@ Every example of this section is real output of the code. The runs used the stan
 This is the run of section 7.1 again, after the change: the same 8 hours and the same options. One thing was added for the example of a stalled hour below: the stand-in held hour 2026112716 for 200 seconds after its first 10,000 runs.
 
 ```text
-19:05:30 INFO    replay      session 20261202-190530-bd09 · agent sample · 2026112712 to 2026112720 (8 hours)
-19:05:33 INFO    pre-checks  zone UTC · data root /tmp/replay-data · wiring and rules OK
-19:05:33 INFO    store       0 hours already local · 8 hours to pull (155,622 runs, about 8.0 GB) · 53 GB free · 4 queries · 2 replay workers
-19:05:38 INFO    pulling     0 of 8 hours · 0 of 155,622 runs (0%) · 0.0 GB of rows · 0 MB/s · time left not known
-19:05:38 INFO    in flight   2026112712 0% · 2026112713 0% · 2026112714 0% · 2026112715 0%
-19:06:08 INFO    pulling     0 of 8 hours · 0 of 155,622 runs (0%) · 1.7 GB of rows · 59 MB/s · time left not known
-19:06:08 INFO    in flight   2026112712 0% · 2026112713 0% · 2026112714 0% · 2026112715 0%
-19:06:38 INFO    pulling     0 of 8 hours · 8,000 of 155,622 runs (5%) · 3.3 GB of rows · 221 runs/s · 52 MB/s · about 11 min left
-19:06:38 INFO    in flight   2026112712 19% · 2026112713 16% · 2026112714 13% · 2026112715 11%
-19:07:08 INFO    pulling     0 of 8 hours · 16,000 of 155,622 runs (10%) · 4.2 GB of rows · 194 runs/s · 33 MB/s · about 12 min left
-19:07:08 INFO    in flight   2026112712 39% · 2026112713 32% · 2026112714 26% · 2026112715 22%
-19:07:38 INFO    pulling     0 of 8 hours · 24,000 of 155,622 runs (15%) · 5.6 GB of rows · 195 runs/s · 46 MB/s · about 11 min left
-19:07:38 INFO    in flight   2026112712 58% · 2026112713 49% · 2026112714 40% · 2026112715 33%
-19:08:08 INFO    pulling     0 of 8 hours · 32,000 of 155,622 runs (20%) · 7.3 GB of rows · 204 runs/s · 58 MB/s · about 10 min left
-19:08:08 INFO    in flight   2026112712 78% · 2026112713 65% · 2026112714 53% · 2026112715 45%
-19:08:38 INFO    pulling     0 of 8 hours · 40,000 of 155,622 runs (25%) · 9.1 GB of rows · 214 runs/s · 63 MB/s · about 9 min left
-19:08:38 INFO    in flight   2026112712 97% · 2026112713 81% · 2026112714 66% · 2026112715 56%
-19:08:53 INFO    hour 2026112712 pulled (1/8) · 10,254 runs · 2.33 GB of rows into 0.43 GB (5.5x) · 3m 18s
-19:09:08 INFO    pulling     1 of 8 hours · 40,254 of 155,622 runs (25%) · 10.6 GB of rows · 214 runs/s · 49 MB/s · about 9 min left
-19:09:08 INFO    in flight   2026112713 81% · 2026112714 66% · 2026112715 56% · 2026112716 0%
-19:09:28 INFO    hour 2026112713 pulled (2/8) · 12,231 runs · 2.79 GB of rows into 0.51 GB (5.5x) · 3m 54s
-19:09:38 INFO    pulling     2 of 8 hours · 48,485 of 155,622 runs (31%) · 11.7 GB of rows · 223 runs/s · 38 MB/s · about 8 min left
-19:09:38 INFO    in flight   2026112714 80% · 2026112715 67% · 2026112716 9% · 2026112717 0%
-19:10:08 INFO    pulling     2 of 8 hours · 52,485 of 155,622 runs (33%) · 13.1 GB of rows · 214 runs/s · 50 MB/s · about 8 min left
-19:10:08 INFO    in flight   2026112714 93% · 2026112715 79% · 2026112716 9% · 2026112717 0%
-19:10:11 INFO    hour 2026112714 pulled (3/8) · 14,928 runs · 3.39 GB of rows into 0.62 GB (5.5x) · 4m 36s
-19:10:17 INFO    hour 2026112712 done (1/8) · 10,254 runs · match 95.95% · expected difference 1.67% · mismatch 1.56% · couldn't replay 0.82%
+08:51:12 INFO    replay      session 20261203-085112-0390 · agent sample · 2026112712 to 2026112720 (8 hours)
+08:51:14 INFO    pre-checks  zone UTC · data root /tmp/replay-data · wiring and rules OK
+08:51:14 INFO    store       0 hours already local · 8 hours to pull (155,622 runs, about 8.0 GB) · 52 GB free · 4 queries · 2 replay workers
+08:51:19 INFO    pulling     0 of 8 hours · 0 of 155,622 runs (0%) · 0.0 GB of rows · 0 MB/s · time left not known
+08:51:19 INFO    in flight   2026112712 [....................]   0%
+08:51:19 INFO    in flight   2026112713 [....................]   0%
+08:51:19 INFO    in flight   2026112714 [....................]   0%
+08:51:19 INFO    in flight   2026112715 [....................]   0%
+08:51:49 INFO    pulling     0 of 8 hours · 0 of 155,622 runs (0%) · 1.7 GB of rows · 58 MB/s · time left not known
+08:51:49 INFO    in flight   2026112712 [....................]   0%
+08:51:49 INFO    in flight   2026112713 [....................]   0%
+08:51:49 INFO    in flight   2026112714 [....................]   0%
+08:51:49 INFO    in flight   2026112715 [....................]   0%
+08:52:19 INFO    pulling     0 of 8 hours · 8,000 of 155,622 runs (5%) · 3.2 GB of rows · 220 runs/s · 52 MB/s · about 11 min left
+08:52:19 INFO    in flight   2026112712 [###.................]  19%
+08:52:19 INFO    in flight   2026112713 [###.................]  16%
+08:52:19 INFO    in flight   2026112714 [##..................]  13%
+08:52:19 INFO    in flight   2026112715 [##..................]  11%
+08:52:49 INFO    pulling     0 of 8 hours · 16,000 of 155,622 runs (10%) · 4.5 GB of rows · 208 runs/s · 44 MB/s · about 11 min left
+08:52:49 INFO    in flight   2026112712 [#######.............]  39%
+08:52:49 INFO    in flight   2026112713 [######..............]  32%
+08:52:49 INFO    in flight   2026112714 [#####...............]  26%
+08:52:49 INFO    in flight   2026112715 [####................]  22%
 ...
-19:18:01 INFO    hour 2026112716 pulled (6/8) · 20,651 runs · 4.71 GB of rows into 0.86 GB (5.5x) · 9m 06s
-19:18:06 INFO    hour 2026112718 pulled (7/8) · 27,166 runs · 6.17 GB of rows into 1.13 GB (5.5x) · 7m 53s
-19:18:08 INFO    pulling     7 of 8 hours · 150,727 of 155,622 runs (96%) · 34.6 GB of rows · 191 runs/s · 40 MB/s · about 1 min left
-19:18:08 INFO    in flight   2026112719 83%
-19:18:38 INFO    pulling     7 of 8 hours · 154,727 of 155,622 runs (99%) · 35.3 GB of rows · 175 runs/s · 25 MB/s · about 1 min left
-19:18:38 INFO    in flight   2026112719 96%
-19:18:47 INFO    hour 2026112719 pulled (8/8) · 28,895 runs · 6.56 GB of rows into 1.20 GB (5.5x) · 7m 54s
-19:19:08 INFO    replaying   4 of 8 hours · 87,375 of 155,622 runs (56%) · 215 runs/s · about 5 min left
-19:19:08 INFO    in flight   2026112716 48% · 2026112717 93%
-19:19:18 INFO    hour 2026112717 done (5/8) · 78,910 runs · match 96.01% · expected difference 1.56% · mismatch 1.65% · couldn't replay 0.78%
-19:19:38 INFO    replaying   5 of 8 hours · 97,098 of 155,622 runs (62%) · 281 runs/s · about 3 min left
-19:19:38 INFO    in flight   2026112716 74% · 2026112718 10%
+08:54:19 INFO    pulling     0 of 8 hours · 40,000 of 155,622 runs (25%) · 9.1 GB of rows · 215 runs/s · 63 MB/s · about 9 min left
+08:54:19 INFO    in flight   2026112712 [###################.]  97%
+08:54:19 INFO    in flight   2026112713 [################....]  81%
+08:54:19 INFO    in flight   2026112714 [#############.......]  66%
+08:54:19 INFO    in flight   2026112715 [###########.........]  56%
+08:54:36 INFO    hour 2026112712 pulled (1/8) · 10,254 runs · 2.33 GB of rows into 0.43 GB (5.5x) · 3m 19s
+08:54:49 INFO    pulling     1 of 8 hours · 40,254 of 155,622 runs (25%) · 10.6 GB of rows · 214 runs/s · 49 MB/s · about 9 min left
+08:54:49 INFO    in flight   2026112713 [################....]  81%
+08:54:49 INFO    in flight   2026112714 [#############.......]  66%
+08:54:49 INFO    in flight   2026112715 [###########.........]  56%
+08:54:49 INFO    in flight   2026112716 [....................]   0%
+08:55:10 INFO    hour 2026112713 pulled (2/8) · 12,231 runs · 2.79 GB of rows into 0.51 GB (5.5x) · 3m 54s
+08:55:19 INFO    pulling     2 of 8 hours · 48,485 of 155,622 runs (31%) · 11.6 GB of rows · 214 runs/s · 36 MB/s · about 8 min left
+08:55:19 INFO    in flight   2026112714 [################....]  80%
+08:55:19 INFO    in flight   2026112715 [#############.......]  67%
+08:55:19 INFO    in flight   2026112716 [#...................]   9%
+08:55:19 INFO    in flight   2026112717 [....................]   0%
+08:55:49 INFO    pulling     2 of 8 hours · 52,485 of 155,622 runs (33%) · 13.1 GB of rows · 214 runs/s · 52 MB/s · about 8 min left
+08:55:49 INFO    in flight   2026112714 [##################..]  93%
+08:55:49 INFO    in flight   2026112715 [###############.....]  79%
+08:55:49 INFO    in flight   2026112716 [#...................]   9%
+08:55:49 INFO    in flight   2026112717 [....................]   0%
+08:55:53 INFO    hour 2026112714 pulled (3/8) · 14,928 runs · 3.39 GB of rows into 0.62 GB (5.5x) · 4m 36s
+08:55:56 INFO    hour 2026112712 done (1/8) · 10,254 runs · match 95.95% · expected difference 1.67% · mismatch 1.56% · couldn't replay 0.82%
 ...
-19:23:08 INFO    replaying   7 of 8 hours · 154,317 of 155,622 runs (99%) · 243 runs/s · about 1 min left
-19:23:08 INFO    in flight   2026112719 95%
-19:23:17 INFO    hour 2026112719 done (8/8) · 155,622 runs · match 95.96% · expected difference 1.59% · mismatch 1.69% · couldn't replay 0.75%
-19:23:17 INFO    result      155,622 recorded runs · Match 149,334 (95.96%) · Expected difference 2,482 (1.59%) · Mismatch 2,637 (1.69%) · Couldn't replay 1,169 (0.75%)
+09:03:43 INFO    hour 2026112716 pulled (6/8) · 20,651 runs · 4.71 GB of rows into 0.86 GB (5.5x) · 9m 06s
+09:03:49 INFO    pulling     6 of 8 hours · 149,561 of 155,622 runs (96%) · 34.4 GB of rows · 189 runs/s · 40 MB/s · about 1 min left
+09:03:49 INFO    in flight   2026112718 [###################.]  95%
+09:03:49 INFO    in flight   2026112719 [################....]  83%
+09:03:50 INFO    hour 2026112718 pulled (7/8) · 27,166 runs · 6.17 GB of rows into 1.13 GB (5.5x) · 7m 55s
+09:04:19 INFO    pulling     7 of 8 hours · 152,727 of 155,622 runs (98%) · 35.2 GB of rows · 166 runs/s · 27 MB/s · about 1 min left
+09:04:19 INFO    in flight   2026112719 [#################...]  89%
+09:04:34 INFO    hour 2026112719 pulled (8/8) · 28,895 runs · 6.56 GB of rows into 1.20 GB (5.5x) · 7m 58s
+09:04:49 INFO    replaying   4 of 8 hours · 81,324 of 155,622 runs (52%) · 175 runs/s · about 7 min left
+09:04:49 INFO    in flight   2026112716 [########............]  40%
+09:04:49 INFO    in flight   2026112717 [##############......]  74%
+09:05:19 INFO    replaying   4 of 8 hours · 90,037 of 155,622 runs (57%) · 237 runs/s · about 5 min left
+09:05:19 INFO    in flight   2026112716 [############........]  62%
+09:05:19 INFO    in flight   2026112717 [##################..]  92%
+09:05:31 INFO    hour 2026112717 done (5/8) · 78,910 runs · match 96.01% · expected difference 1.56% · mismatch 1.65% · couldn't replay 0.78%
+09:05:49 INFO    replaying   5 of 8 hours · 98,398 of 155,622 runs (63%) · 272 runs/s · about 4 min left
+09:05:49 INFO    in flight   2026112716 [################....]  83%
+09:05:49 INFO    in flight   2026112718 [#...................]   7%
+...
+09:09:49 INFO    replaying   7 of 8 hours · 154,965 of 155,622 runs (99%) · 209 runs/s · about 1 min left
+09:09:49 INFO    in flight   2026112719 [###################.]  97%
+09:09:53 INFO    hour 2026112719 done (8/8) · 155,622 runs · match 95.96% · expected difference 1.59% · mismatch 1.69% · couldn't replay 0.75%
+09:09:54 INFO    result      155,622 recorded runs · Match 149,334 (95.96%) · Expected difference 2,482 (1.59%) · Mismatch 2,637 (1.69%) · Couldn't replay 1,169 (0.75%)
 ```
 
-- **The first lines come after 5 seconds.** Before the change, the first line after the `store` line came after 4 minutes 23 seconds. Now two lines come every 30 seconds.
-- **The whole run printed 36 such pairs and 8 `pulled` lines,** next to the lines it had before.
+- **The first lines come after 5 seconds.** Before the change, the first line after the `store` line came after 4 minutes 23 seconds. Now a heartbeat comes every 30 seconds: the totals, and a line for every hour in flight.
+- **The whole run printed 38 heartbeats and 8 `pulled` lines,** next to the lines it had before. The heartbeats had 158 lines in all: up to 5 each during the pull with its 4 queries, and 2 or 3 each during the replay with its 2 workers.
 - **A `done` line comes when the replay of its hour ends.** It no longer waits for a free replay worker.
 - **The share of an hour moves a batch at a time.** A batch has 2,000 runs here, and hour 2026112712 has 10,254. So its share goes 0%, 19%, 39%, and so on. The bytes and the `MB/s` move all the time.
+- **A bar has 20 places** and is rounded down, like the number next to it. It is drawn with `#` and `.`, so it reads the same on a console that is not UTF-8.
+- **The bars are printed again at every interval.** They are not redrawn in place. Gradle passes on whole lines from the tool, and it owns the last line of the terminal for its own status (D17).
 
 ### How to read a line
 
@@ -277,142 +305,133 @@ This is the run of section 7.1 again, after the change: the same 8 hours and the
 | `pulling` | The totals of the pull. Printed while hours remain to pull |
 | `2 of 8 hours` | Hours whose pack is complete and in the store, of the hours to pull |
 | `48,485 of 155,622 runs (31%)` | Runs written to a pack, of the runs the pre-check counted. It moves a batch at a time |
-| `11.7 GB of rows` | Payload bytes received so far, before compression. It is not the size on disk, which the `store` line estimates |
-| `223 runs/s` | The speed of the last 2 minutes |
-| `38 MB/s` | The bytes of the last 30 seconds. 0 means that no row arrived |
+| `11.6 GB of rows` | Payload bytes received so far, before compression. It is not the size on disk, which the `store` line estimates |
+| `214 runs/s` | The speed of the last 2 minutes |
+| `36 MB/s` | The bytes of the last 30 seconds. 0 means that no row arrived |
 | `about 8 min left` | For the pull, at the speed of the last 2 minutes. The replay of the last hours comes after it |
-| `in flight` | The hours that are pulled right now, each with the share of its runs that is in the pack |
-| `2026112716 48% quiet 30 s` | One word after the share gives the state of the hour: `quiet 30 s`, `slow` or `STALLED 2m 00s` (section 7.5) |
-| `2026112714 starting` | The worker of the hour has started and has not begun its step yet. `finishing` means that the step writes its last files |
+| `in flight` | One line for every hour that is pulled right now |
+| `2026112714 [################....]  80%` | The share of the runs of this hour that is in the pack: as a bar of 20 places, and as a number |
+| `48% quiet 30 s` | One word after the share gives the state of the hour: `quiet 30 s`, `slow` or `STALLED 2m 00s` (section 7.5) |
+| `[....................] starting` | The worker of the hour has started and has not begun its step yet. `finishing` means that the step writes its last files |
 | `hour ... pulled (3/8)` | The pack of this hour is in the store: its runs, the bytes of its rows, its size on disk, and how long the pull took |
-| `replaying` | The same totals for the replay, once no pull is left. Its `in flight` line shows the hours that are replayed right now |
-| `2026112714 [#########...........]  46%` | With the style `bars`: the same share as a bar of 20 places, one line for each hour |
+| `replaying` | The same totals for the replay, once no pull is left. Its `in flight` lines show the hours that are replayed right now |
 
 ### `replaySync`
 
 A short pull under `replaySync`: 6 small hours (`-Preplay.mock.runsPerHour=3000 -Preplay.mock.payloadKb=20`) in batches of 500 runs. The stand-in held hour 2026112714 for 170 seconds after its first 1,000 runs. This is the whole output.
 
 ```text
-19:01:01 INFO    sync        agent sample · 2026112712 to 2026112718 · 0 hours already local · 6 hours to pull (14,223 runs, about 0.7 GB) · 4 queries · batch 500
-19:01:06 INFO    pulling     0 of 6 hours · 0 of 14,223 runs (0%) · 0.0 GB of rows · 0 MB/s · time left not known
-19:01:06 INFO    in flight   2026112712 0% · 2026112713 0% · 2026112714 0% · 2026112715 0%
-19:01:36 INFO    pulling     0 of 6 hours · 2,000 of 14,223 runs (14%) · 0.2 GB of rows · 65 runs/s · 7 MB/s · about 3 min left
-19:01:36 INFO    in flight   2026112712 34% · 2026112713 28% · 2026112714 23% · 2026112715 19%
-19:02:06 INFO    pulling     0 of 6 hours · 4,000 of 14,223 runs (28%) · 0.4 GB of rows · 67 runs/s · 6 MB/s · about 3 min left
-19:02:06 INFO    in flight   2026112712 68% · 2026112713 57% · 2026112714 46% · 2026112715 39%
-19:02:08 INFO    hour 2026112712 pulled (1/6) · 1,465 runs · 0.13 GB of rows into 0.03 GB (4.6x) · 1m 05s
-19:02:28 INFO    hour 2026112713 pulled (2/6) · 1,747 runs · 0.15 GB of rows into 0.03 GB (4.6x) · 1m 26s
-19:02:36 INFO    pulling     2 of 6 hours · 6,712 of 14,223 runs (47%) · 0.6 GB of rows · 71 runs/s · 7 MB/s · about 2 min left
-19:02:36 INFO    in flight   2026112714 46% quiet 30 s · 2026112715 79% · 2026112716 16% · 2026112717 0%
-19:03:06 INFO    pulling     2 of 6 hours · 8,212 of 14,223 runs (57%) · 0.7 GB of rows · 66 runs/s · 5 MB/s · about 2 min left
-19:03:06 INFO    in flight   2026112714 46% quiet 1m 00s · 2026112715 99% · 2026112716 33% · 2026112717 14%
-19:03:10 INFO    hour 2026112715 pulled (3/6) · 2,525 runs · 0.21 GB of rows into 0.05 GB (4.5x) · 2m 07s
-19:03:36 INFO    pulling     3 of 6 hours · 10,237 of 14,223 runs (71%) · 0.9 GB of rows · 67 runs/s · 6 MB/s · about 1 min left
-19:03:36 INFO    in flight   2026112714 46% quiet 1m 30s · 2026112716 67% · 2026112717 44%
-19:04:06 WARNING hour 2026112714 pull STALLED · no new data for 2m 00s at 1,000 of 2,133 runs · the worker answers, the warehouse sends nothing · the tool keeps waiting
-19:04:06 INFO    pulling     3 of 6 hours · 11,237 of 14,223 runs (79%) · 1.0 GB of rows · 58 runs/s · 3 MB/s · about 1 min left (1 hour stalled)
-19:04:06 INFO    in flight   2026112714 46% STALLED 2m 00s · 2026112716 84% · 2026112717 58%
-19:04:10 INFO    hour 2026112716 pulled (4/6) · 2,950 runs · 0.26 GB of rows into 0.06 GB (4.6x) · 2m 01s
-19:04:36 INFO    pulling     4 of 6 hours · 12,687 of 14,223 runs (89%) · 1.1 GB of rows · 50 runs/s · 4 MB/s · about 1 min left (1 hour stalled)
-19:04:36 INFO    in flight   2026112714 46% STALLED 2m 30s · 2026112717 88%
-19:04:42 INFO    hour 2026112717 pulled (5/6) · 3,403 runs · 0.29 GB of rows into 0.06 GB (4.6x) · 2m 12s
-19:05:01 INFO    hour 2026112714 pulled (6/6) · 2,133 runs · 0.18 GB of rows into 0.04 GB (4.6x) · 3m 59s
-19:05:01 INFO    synced      6 hours · 14,223 runs in 240.7 s (59 runs/s) · 1.22 GB of rows into 0.27 GB of packs (4.6x) · store 0.27 GB
+09:14:13 INFO    sync        agent sample · 2026112712 to 2026112718 · 0 hours already local · 6 hours to pull (14,223 runs, about 0.7 GB) · 4 queries · batch 500
+09:14:18 INFO    pulling     0 of 6 hours · 0 of 14,223 runs (0%) · 0.0 GB of rows · 0 MB/s · time left not known
+09:14:18 INFO    in flight   2026112712 [....................]   0%
+09:14:18 INFO    in flight   2026112713 [....................]   0%
+09:14:18 INFO    in flight   2026112714 [....................]   0%
+09:14:18 INFO    in flight   2026112715 [....................]   0%
+09:14:48 INFO    pulling     0 of 6 hours · 2,000 of 14,223 runs (14%) · 0.2 GB of rows · 57 runs/s · 6 MB/s · about 4 min left
+09:14:48 INFO    in flight   2026112712 [######..............]  34%
+09:14:48 INFO    in flight   2026112713 [#####...............]  28%
+09:14:48 INFO    in flight   2026112714 [####................]  23%
+09:14:48 INFO    in flight   2026112715 [###.................]  19%
+09:15:18 INFO    pulling     0 of 6 hours · 4,000 of 14,223 runs (28%) · 0.4 GB of rows · 63 runs/s · 6 MB/s · about 3 min left
+09:15:18 INFO    in flight   2026112712 [#############.......]  68%
+09:15:18 INFO    in flight   2026112713 [###########.........]  57%
+09:15:18 INFO    in flight   2026112714 [#########...........]  46%
+09:15:18 INFO    in flight   2026112715 [#######.............]  39%
+09:15:20 INFO    hour 2026112712 pulled (1/6) · 1,465 runs · 0.13 GB of rows into 0.03 GB (4.6x) · 1m 05s
+09:15:41 INFO    hour 2026112713 pulled (2/6) · 1,747 runs · 0.15 GB of rows into 0.03 GB (4.6x) · 1m 25s
+09:15:48 INFO    pulling     2 of 6 hours · 6,712 of 14,223 runs (47%) · 0.6 GB of rows · 71 runs/s · 8 MB/s · about 2 min left
+09:15:48 INFO    in flight   2026112714 [#########...........]  46% quiet 30 s
+09:15:48 INFO    in flight   2026112715 [###############.....]  79%
+09:15:48 INFO    in flight   2026112716 [###.................]  16%
+09:15:48 INFO    in flight   2026112717 [....................]   0%
+09:16:18 INFO    pulling     2 of 6 hours · 8,212 of 14,223 runs (57%) · 0.7 GB of rows · 66 runs/s · 5 MB/s · about 2 min left
+09:16:18 INFO    in flight   2026112714 [#########...........]  46% quiet 1m 00s
+09:16:18 INFO    in flight   2026112715 [###################.]  99%
+09:16:18 INFO    in flight   2026112716 [######..............]  33%
+09:16:18 INFO    in flight   2026112717 [##..................]  14%
+09:16:23 INFO    hour 2026112715 pulled (3/6) · 2,525 runs · 0.21 GB of rows into 0.05 GB (4.5x) · 2m 07s
+09:16:48 INFO    pulling     3 of 6 hours · 10,237 of 14,223 runs (71%) · 0.9 GB of rows · 69 runs/s · 6 MB/s · about 1 min left
+09:16:48 INFO    in flight   2026112714 [#########...........]  46% quiet 1m 30s
+09:16:48 INFO    in flight   2026112716 [#############.......]  67%
+09:16:48 INFO    in flight   2026112717 [########............]  44%
+09:17:18 WARNING hour 2026112714 pull STALLED · no new data for 2m 00s at 1,000 of 2,133 runs · the worker answers, the warehouse sends nothing · the tool keeps waiting
+09:17:18 INFO    pulling     3 of 6 hours · 11,237 of 14,223 runs (79%) · 1.0 GB of rows · 60 runs/s · 3 MB/s · about 1 min left (1 hour stalled)
+09:17:18 INFO    in flight   2026112714 [#########...........]  46% STALLED 2m 00s
+09:17:18 INFO    in flight   2026112716 [################....]  84%
+09:17:18 INFO    in flight   2026112717 [###########.........]  58%
+09:17:23 INFO    hour 2026112716 pulled (4/6) · 2,950 runs · 0.26 GB of rows into 0.06 GB (4.6x) · 2m 01s
+09:17:48 INFO    pulling     4 of 6 hours · 12,687 of 14,223 runs (89%) · 1.1 GB of rows · 50 runs/s · 4 MB/s · about 1 min left (1 hour stalled)
+09:17:48 INFO    in flight   2026112714 [#########...........]  46% STALLED 2m 30s
+09:17:48 INFO    in flight   2026112717 [#################...]  88%
+09:17:54 INFO    hour 2026112717 pulled (5/6) · 3,403 runs · 0.29 GB of rows into 0.06 GB (4.6x) · 2m 12s
+09:18:14 INFO    hour 2026112714 pulled (6/6) · 2,133 runs · 0.18 GB of rows into 0.04 GB (4.6x) · 3m 59s
+09:18:14 INFO    synced      6 hours · 14,223 runs in 241.2 s (59 runs/s) · 1.22 GB of rows into 0.27 GB of packs (4.6x) · store 0.27 GB
 ```
 
 - **The line `hour ... in the store` became the `pulled` line,** so that both commands say it in the same words.
-- **The held hour has no `moves again` line here.** It moved again and was complete before the next read, so its `pulled` line says it.
-
-### Bars for the hours in flight
-
-With `-Preplay.progressStyle=bars`, every hour in flight gets a line of its own with a bar, in place of the one `in flight` line. Everything else stays the same: the totals line, the `pulled` and `done` lines, and the warning.
-
-This is the short run of the `replaySync` example above, as a `replay` with bars: 6 small hours in batches of 500 runs, and hour 2026112714 held for 170 seconds.
-
-```text
-08:23:47 INFO    pulling     0 of 6 hours · 0 of 14,223 runs (0%) · 0.0 GB of rows · 0 MB/s · time left not known
-08:23:47 INFO    in flight   2026112712 [....................]   0%
-08:23:47 INFO    in flight   2026112713 [....................]   0%
-08:23:47 INFO    in flight   2026112714 [....................]   0%
-08:23:47 INFO    in flight   2026112715 [....................]   0%
-08:24:17 INFO    pulling     0 of 6 hours · 2,000 of 14,223 runs (14%) · 0.2 GB of rows · 66 runs/s · 7 MB/s · about 3 min left
-08:24:17 INFO    in flight   2026112712 [######..............]  34%
-08:24:17 INFO    in flight   2026112713 [#####...............]  28%
-08:24:17 INFO    in flight   2026112714 [####................]  23%
-08:24:17 INFO    in flight   2026112715 [###.................]  19%
-...
-08:25:17 INFO    pulling     2 of 6 hours · 6,712 of 14,223 runs (47%) · 0.6 GB of rows · 71 runs/s · 5 MB/s · about 2 min left
-08:25:17 INFO    in flight   2026112714 [#########...........]  46% quiet 30 s
-08:25:17 INFO    in flight   2026112715 [###############.....]  79%
-08:25:17 INFO    in flight   2026112716 [###.................]  16%
-08:25:17 INFO    in flight   2026112717 [....................]   0%
-08:25:22 INFO    hour 2026112713 done (2/6) · 3,212 runs · match 96.01% · expected difference 1.53% · mismatch 1.65% · couldn't replay 0.81%
-08:25:47 INFO    pulling     2 of 6 hours · 8,212 of 14,223 runs (57%) · 0.7 GB of rows · 66 runs/s · 5 MB/s · about 2 min left
-08:25:47 INFO    in flight   2026112714 [#########...........]  46% quiet 1m 00s
-08:25:47 INFO    in flight   2026112715 [###################.]  99%
-08:25:47 INFO    in flight   2026112716 [######..............]  33%
-08:25:47 INFO    in flight   2026112717 [##..................]  14%
-08:25:51 INFO    hour 2026112715 pulled (3/6) · 2,525 runs · 0.21 GB of rows into 0.05 GB (4.5x) · 2m 07s
-08:26:06 INFO    hour 2026112715 done (3/6) · 5,737 runs · match 95.96% · expected difference 1.52% · mismatch 1.64% · couldn't replay 0.89%
-08:26:17 INFO    pulling     3 of 6 hours · 10,237 of 14,223 runs (71%) · 0.9 GB of rows · 66 runs/s · 6 MB/s · about 1 min left
-08:26:17 INFO    in flight   2026112714 [#########...........]  46% quiet 1m 30s
-08:26:17 INFO    in flight   2026112716 [#############.......]  67%
-08:26:17 INFO    in flight   2026112717 [########............]  44%
-08:26:47 WARNING hour 2026112714 pull STALLED · no new data for 2m 00s at 1,000 of 2,133 runs · the worker answers, the warehouse sends nothing · the tool keeps waiting
-08:26:47 INFO    pulling     3 of 6 hours · 11,237 of 14,223 runs (79%) · 1.0 GB of rows · 53 runs/s · 3 MB/s · about 1 min left (1 hour stalled)
-08:26:47 INFO    in flight   2026112714 [#########...........]  46% STALLED 2m 00s
-08:26:47 INFO    in flight   2026112716 [################....]  84%
-08:26:47 INFO    in flight   2026112717 [###########.........]  58%
-...
-08:27:43 INFO    hour 2026112714 pulled (6/6) · 2,133 runs · 0.18 GB of rows into 0.04 GB (4.6x) · 3m 59s
-08:27:47 INFO    replaying   5 of 6 hours · 12,461 of 14,223 runs (87%) · 77 runs/s · about 1 min left
-08:27:47 INFO    in flight   2026112714 [###.................]  17%
-08:27:51 INFO    hour 2026112714 done (6/6) · 14,223 runs · match 96.09% · expected difference 1.48% · mismatch 1.62% · couldn't replay 0.81%
-```
-
-- **A bar has 20 places** and is rounded down, like the share next to it. It is drawn with `#` and `.`, so it reads the same on a console that is not UTF-8.
-- **The bars are printed again at every interval.** They are not redrawn in place. Gradle passes on whole lines from the tool, and it owns the last line of the terminal for its own status (D17).
-- **The price is more lines:** one for each hour in flight, so up to 5 lines every 30 seconds for a pull with 4 queries, where the default prints 2. That is why `lines` stays the default.
-- **The word of an hour stands after its share,** as on the one line: `quiet 30 s`, `slow`, `STALLED 2m 00s`, and `starting` or `finishing` in place of the share.
+- **The held hour has no `moves again` line in this run.** It moved again and was complete before the next read, so its `pulled` line says it. When a read falls in between, the line comes.
 
 ### A stalled hour
 
-From the run on the cold store above. The stand-in sends no rows for hour 2026112716 from about 19:12:10 on.
+From the run on the cold store above. The stand-in sends no rows for hour 2026112716 from about 08:57:50 on.
 
 ```text
-19:12:08 INFO    pulling     4 of 8 hours · 83,089 of 155,622 runs (53%) · 18.9 GB of rows · 213 runs/s · 60 MB/s · about 6 min left
-19:12:08 INFO    in flight   2026112716 48% · 2026112717 33% · 2026112718 22% · 2026112719 13%
-19:12:38 INFO    pulling     4 of 8 hours · 87,089 of 155,622 runs (55%) · 20.2 GB of rows · 208 runs/s · 45 MB/s · about 6 min left
-19:12:38 INFO    in flight   2026112716 48% quiet 30 s · 2026112717 41% · 2026112718 29% · 2026112719 13%
-19:13:08 INFO    pulling     4 of 8 hours · 91,089 of 155,622 runs (58%) · 21.4 GB of rows · 208 runs/s · 39 MB/s · about 5 min left
-19:13:08 INFO    in flight   2026112716 48% quiet 1m 00s · 2026112717 50% · 2026112718 29% · 2026112719 20%
-19:13:26 INFO    hour 2026112715 done (4/8) · 55,089 runs · match 96.08% · expected difference 1.54% · mismatch 1.60% · couldn't replay 0.77%
-19:13:38 INFO    pulling     4 of 8 hours · 95,089 of 155,622 runs (61%) · 22.3 GB of rows · 189 runs/s · 33 MB/s · about 5 min left
-19:13:38 INFO    in flight   2026112716 48% quiet 1m 30s · 2026112717 50% · 2026112718 36% · 2026112719 27%
-19:14:08 WARNING hour 2026112716 pull STALLED · no new data for 2m 00s at 10,000 of 20,651 runs · the worker answers, the warehouse sends nothing · the tool keeps waiting
-19:14:08 INFO    pulling     4 of 8 hours · 101,089 of 155,622 runs (64%) · 23.3 GB of rows · 161 runs/s · 34 MB/s · about 5 min left (1 hour stalled)
-19:14:08 INFO    in flight   2026112716 48% STALLED 2m 00s · 2026112717 58% · 2026112718 44% · 2026112719 34%
+08:57:49 INFO    pulling     4 of 8 hours · 83,089 of 155,622 runs (53%) · 18.9 GB of rows · 214 runs/s · 62 MB/s · about 6 min left
+08:57:49 INFO    in flight   2026112716 [#########...........]  48%
+08:57:49 INFO    in flight   2026112717 [######..............]  33%
+08:57:49 INFO    in flight   2026112718 [####................]  22%
+08:57:49 INFO    in flight   2026112719 [##..................]  13%
+08:57:59 INFO    hour 2026112714 done (3/8) · 37,413 runs · match 96.13% · expected difference 1.57% · mismatch 1.56% · couldn't replay 0.74%
+08:58:19 INFO    pulling     4 of 8 hours · 87,089 of 155,622 runs (55%) · 20.2 GB of rows · 206 runs/s · 43 MB/s · about 6 min left
+08:58:19 INFO    in flight   2026112716 [#########...........]  48% quiet 30 s
+08:58:19 INFO    in flight   2026112717 [########............]  41%
+08:58:19 INFO    in flight   2026112718 [#####...............]  29%
+08:58:19 INFO    in flight   2026112719 [##..................]  13%
+08:58:49 INFO    pulling     4 of 8 hours · 89,089 of 155,622 runs (57%) · 21.3 GB of rows · 205 runs/s · 37 MB/s · about 5 min left
+08:58:49 INFO    in flight   2026112716 [#########...........]  48% quiet 1m 00s
+08:58:49 INFO    in flight   2026112717 [########............]  41%
+08:58:49 INFO    in flight   2026112718 [#####...............]  29%
+08:58:49 INFO    in flight   2026112719 [####................]  20%
+08:59:19 INFO    pulling     4 of 8 hours · 95,089 of 155,622 runs (61%) · 22.2 GB of rows · 186 runs/s · 32 MB/s · about 5 min left
+08:59:19 INFO    in flight   2026112716 [#########...........]  48% quiet 1m 30s
+08:59:19 INFO    in flight   2026112717 [##########..........]  50%
+08:59:19 INFO    in flight   2026112718 [#######.............]  36%
+08:59:19 INFO    in flight   2026112719 [#####...............]  27%
+08:59:34 INFO    hour 2026112715 done (4/8) · 55,089 runs · match 96.08% · expected difference 1.54% · mismatch 1.60% · couldn't replay 0.77%
+08:59:49 WARNING hour 2026112716 pull STALLED · no new data for 2m 00s at 10,000 of 20,651 runs · the worker answers, the warehouse sends nothing · the tool keeps waiting
+08:59:49 INFO    pulling     4 of 8 hours · 101,089 of 155,622 runs (64%) · 23.2 GB of rows · 158 runs/s · 35 MB/s · about 5 min left (1 hour stalled)
+08:59:49 INFO    in flight   2026112716 [#########...........]  48% STALLED 2m 00s
+08:59:49 INFO    in flight   2026112717 [###########.........]  58%
+08:59:49 INFO    in flight   2026112718 [########............]  44%
+08:59:49 INFO    in flight   2026112719 [######..............]  34%
 ```
 
 - **The hour first shows as `quiet`.** That is normal for up to 2 minutes.
 - **At 2 minutes it gets one warning line.** The line says where the silence is, and that the tool keeps waiting.
+- **Its bar stands still,** and the word after it counts the silence.
 - **The other three hours go on.** The time left no longer counts the stalled hour, and says so.
 
 When rows come again, one line says it, and the hour is normal again:
 
 ```text
-19:15:08 INFO    pulling     4 of 8 hours · 113,089 of 155,622 runs (72%) · 25.8 GB of rows · 161 runs/s · 45 MB/s · about 3 min left (1 hour stalled)
-19:15:08 INFO    in flight   2026112716 48% STALLED 3m 00s · 2026112717 75% · 2026112718 58% · 2026112719 48%
-19:15:38 INFO    hour 2026112716 pull moves again after 3m 00s without data
-19:15:38 INFO    pulling     4 of 8 hours · 121,089 of 155,622 runs (77%) · 27.6 GB of rows · 193 runs/s · 63 MB/s · about 3 min left
-19:15:38 INFO    in flight   2026112716 58% · 2026112717 83% · 2026112718 66% · 2026112719 55%
+09:00:49 INFO    pulling     4 of 8 hours · 113,089 of 155,622 runs (72%) · 25.8 GB of rows · 165 runs/s · 47 MB/s · about 3 min left (1 hour stalled)
+09:00:49 INFO    in flight   2026112716 [#########...........]  48% STALLED 3m 00s
+09:00:49 INFO    in flight   2026112717 [###############.....]  75%
+09:00:49 INFO    in flight   2026112718 [###########.........]  58%
+09:00:49 INFO    in flight   2026112719 [#########...........]  48%
+09:01:19 INFO    hour 2026112716 pull moves again after 3m 00s without data
+09:01:19 INFO    pulling     4 of 8 hours · 119,089 of 155,622 runs (76%) · 27.6 GB of rows · 197 runs/s · 62 MB/s · about 3 min left
+09:01:19 INFO    in flight   2026112716 [###########.........]  58%
+09:01:19 INFO    in flight   2026112717 [################....]  83%
+09:01:19 INFO    in flight   2026112718 [#############.......]  66%
+09:01:19 INFO    in flight   2026112719 [#########...........]  48%
 ```
 
 If no rows come, the tool keeps waiting and keeps saying so. This example is made up. The other hours are pulled, and the session waits for this one hour only:
 
 ```text
-19:22:38 INFO    pulling     7 of 8 hours · 144,971 of 155,622 runs (93%) · 33.1 GB of rows · 0 runs/s · 0 MB/s · time left not known (1 hour stalled)
-19:22:38 INFO    in flight   2026112716 48% STALLED 10m 30s
+09:08:19 INFO    pulling     7 of 8 hours · 144,971 of 155,622 runs (93%) · 33.1 GB of rows · 0 runs/s · 0 MB/s · time left not known (1 hour stalled)
+09:08:19 INFO    in flight   2026112716 [#########...........]  48% STALLED 10m 30s
 ```
 
 The hour then ends as it did before. When the driver cancels the query after its timeout of 10 minutes, the hour fails alone, with the line of a failed hour, and `-Preplay.rerun=2026112716` pulls it again. When the driver cannot cancel, these two lines keep coming, and the engineer ends the session with Ctrl-C.
@@ -422,28 +441,36 @@ The hour then ends as it did before. When the driver cancels the query after its
 Nothing is pulled, so the heartbeat is the replay from the start. This is a replay of the first 4 hours of the run above, from the store it left:
 
 ```text
-19:23:30 INFO    replay      session 20261202-192330-8902 · agent sample · 2026112712 to 2026112716 (4 hours)
-19:23:30 INFO    pre-checks  zone UTC · data root /tmp/replay-data · wiring and rules OK
-19:23:30 INFO    store       4 hours already local · 0 hours to pull (0 runs, about 0.0 GB) · 46 GB free · 4 queries · 2 replay workers
-19:23:35 INFO    replaying   0 of 4 hours · 216 of 55,089 runs (0%) · time left not known
-19:23:35 INFO    in flight   2026112712 1% · 2026112713 0%
-19:24:05 INFO    replaying   0 of 4 hours · 8,447 of 55,089 runs (15%) · 241 runs/s · about 3 min left
-19:24:05 INFO    in flight   2026112712 48% · 2026112713 28%
-19:24:34 INFO    hour 2026112712 done (1/4) · 10,254 runs · match 95.95% · expected difference 1.67% · mismatch 1.56% · couldn't replay 0.82%
-19:24:35 INFO    replaying   1 of 4 hours · 19,157 of 55,089 runs (34%) · 295 runs/s · about 2 min left
-19:24:35 INFO    in flight   2026112713 72% · 2026112714 starting
-19:24:53 INFO    hour 2026112713 done (2/4) · 22,485 runs · match 96.07% · expected difference 1.60% · mismatch 1.61% · couldn't replay 0.72%
-19:25:05 INFO    replaying   2 of 4 hours · 27,951 of 55,089 runs (50%) · 294 runs/s · about 2 min left
-19:25:05 INFO    in flight   2026112714 29% · 2026112715 6%
-19:25:35 INFO    replaying   2 of 4 hours · 37,188 of 55,089 runs (67%) · 308 runs/s · about 1 min left
-19:25:35 INFO    in flight   2026112714 62% · 2026112715 30%
-19:26:05 INFO    replaying   2 of 4 hours · 46,442 of 55,089 runs (84%) · 317 runs/s · about 1 min left
-19:26:05 INFO    in flight   2026112714 93% · 2026112715 56%
-19:26:08 INFO    hour 2026112714 done (3/4) · 37,413 runs · match 96.13% · expected difference 1.57% · mismatch 1.56% · couldn't replay 0.74%
-19:26:35 INFO    replaying   3 of 4 hours · 51,526 of 55,089 runs (93%) · 270 runs/s · about 1 min left
-19:26:35 INFO    in flight   2026112715 79%
-19:26:59 INFO    hour 2026112715 done (4/4) · 55,089 runs · match 96.08% · expected difference 1.54% · mismatch 1.60% · couldn't replay 0.77%
-19:27:00 INFO    result      55,089 recorded runs · Match 52,932 (96.08%) · Expected difference 851 (1.54%) · Mismatch 883 (1.60%) · Couldn't replay 423 (0.77%)
+09:10:10 INFO    replay      session 20261203-091010-c886 · agent sample · 2026112712 to 2026112716 (4 hours)
+09:10:10 INFO    pre-checks  zone UTC · data root /tmp/replay-data · wiring and rules OK
+09:10:10 INFO    store       4 hours already local · 0 hours to pull (0 runs, about 0.0 GB) · 46 GB free · 4 queries · 2 replay workers
+09:10:15 INFO    replaying   0 of 4 hours · 145 of 55,089 runs (0%) · time left not known
+09:10:15 INFO    in flight   2026112712 [....................]   0%
+09:10:15 INFO    in flight   2026112713 [....................]   0%
+09:10:45 INFO    replaying   0 of 4 hours · 7,393 of 55,089 runs (13%) · 211 runs/s · about 4 min left
+09:10:45 INFO    in flight   2026112712 [########............]  40%
+09:10:45 INFO    in flight   2026112713 [#####...............]  26%
+09:11:15 INFO    replaying   0 of 4 hours · 15,752 of 55,089 runs (28%) · 242 runs/s · about 3 min left
+09:11:15 INFO    in flight   2026112712 [################....]  81%
+09:11:15 INFO    in flight   2026112713 [############........]  60%
+09:11:26 INFO    hour 2026112712 done (1/4) · 10,254 runs · match 95.95% · expected difference 1.67% · mismatch 1.56% · couldn't replay 0.82%
+09:11:45 INFO    replaying   1 of 4 hours · 24,493 of 55,089 runs (44%) · 258 runs/s · about 2 min left
+09:11:45 INFO    in flight   2026112713 [###################.]  96%
+09:11:45 INFO    in flight   2026112714 [###.................]  16%
+09:11:46 INFO    hour 2026112713 done (2/4) · 22,485 runs · match 96.07% · expected difference 1.60% · mismatch 1.61% · couldn't replay 0.72%
+09:12:15 INFO    replaying   2 of 4 hours · 32,101 of 55,089 runs (58%) · 257 runs/s · about 1 min left
+09:12:15 INFO    in flight   2026112714 [#########...........]  45%
+09:12:15 INFO    in flight   2026112715 [###.................]  15%
+09:12:45 INFO    replaying   2 of 4 hours · 40,720 of 55,089 runs (73%) · 278 runs/s · about 1 min left
+09:12:45 INFO    in flight   2026112714 [##############......]  74%
+09:12:45 INFO    in flight   2026112715 [########............]  40%
+09:13:11 INFO    hour 2026112714 done (3/4) · 37,413 runs · match 96.13% · expected difference 1.57% · mismatch 1.56% · couldn't replay 0.74%
+09:13:15 INFO    replaying   3 of 4 hours · 48,560 of 55,089 runs (88%) · 274 runs/s · about 1 min left
+09:13:15 INFO    in flight   2026112715 [############........]  63%
+09:13:45 INFO    replaying   3 of 4 hours · 52,322 of 55,089 runs (94%) · 232 runs/s · about 1 min left
+09:13:45 INFO    in flight   2026112715 [################....]  84%
+09:14:08 INFO    hour 2026112715 done (4/4) · 55,089 runs · match 96.08% · expected difference 1.54% · mismatch 1.60% · couldn't replay 0.77%
+09:14:09 INFO    result      55,089 recorded runs · Match 52,932 (96.08%) · Expected difference 851 (1.54%) · Mismatch 883 (1.60%) · Couldn't replay 423 (0.77%)
 ```
 
 ### The pre-check on a long window
@@ -451,12 +478,12 @@ Nothing is pulled, so the heartbeat is the replay from the start. This is a repl
 The count before a first pull of 14 days, in a dry run with small hours (`-Preplay.mock.runsPerHour=600`). Before the change the console was silent until the `pre-checks` line, here for 88 seconds.
 
 ```text
-19:27:12 INFO    replay      session 20261202-192712-d4f8 · agent sample · 2026111400 to 2026112800 (336 hours)
-19:27:42 INFO    pre-checks  counting runs · 116 of 336 hours · 68,143 runs so far
-19:28:12 INFO    pre-checks  counting runs · 232 of 336 hours · 137,368 runs so far
-19:28:40 INFO    pre-checks  zone UTC · data root /tmp/replay-data · wiring and rules OK
-19:28:40 INFO    store       0 hours already local · 336 hours to pull (201,507 runs, about 10.4 GB) · 46 GB free · 4 queries · 2 replay workers
-19:28:40 INFO    dry run     nothing was pulled or replayed
+09:18:43 INFO    replay      session 20261203-091843-1674 · agent sample · 2026111400 to 2026112800 (336 hours)
+09:19:13 INFO    pre-checks  counting runs · 116 of 336 hours · 68,143 runs so far
+09:19:43 INFO    pre-checks  counting runs · 232 of 336 hours · 137,368 runs so far
+09:20:11 INFO    pre-checks  zone UTC · data root /tmp/replay-data · wiring and rules OK
+09:20:11 INFO    store       0 hours already local · 336 hours to pull (201,507 runs, about 10.4 GB) · 46 GB free · 4 queries · 2 replay workers
+09:20:11 INFO    dry run     nothing was pulled or replayed
 ```
 
 ## 7.7 The requirement
@@ -468,7 +495,7 @@ Where the other documents hold it:
 | Document | Section | What is there |
 |---|---|---|
 | [1-user-journey.md](1-user-journey.md) | 1.4, step 1, and 1.5 | The lines in the journey, and the row "A pull sends nothing for 2 minutes" |
-| [2-architecture.md](2-architecture.md) | 2.4, 2.5, 2.11, 2.16 | The progress file in the process model and in the layout, the five settings, the row for R16 |
+| [2-architecture.md](2-architecture.md) | 2.4, 2.5, 2.11, 2.16 | The progress file in the process model and in the layout, the four settings, the row for R16 |
 | [3-decisions.md](3-decisions.md) | D16 to D19 | The decisions |
 | [4-code-design.md](4-code-design.md) | 4.3, 4.4, 4.6, 4.8 | The package `replay.progress`, the classes on the path of a run, the knobs of the stand-in warehouse, the status |
 
@@ -501,7 +528,7 @@ Where the other documents hold it:
 | `Scheduler` | Starts the reporter with the runs to expect of every hour, and stops it when the session ends. Tells it when an hour is pulled, replayed or failed. `syncOnly` takes the expected runs. The hour lines go through the reporter. The `done` line is printed when the replay ends, and no longer as one more task on the replay queue |
 | `ReplaySyncCommand` | Passes the counts of the plan to `syncOnly` |
 | `Prechecks` | Prints a `counting runs` line when 30 seconds have passed since its last line |
-| `ReplaySettings`, `ReplayOptions`, `reference.conf` | The five settings, the three options, the checks at start-up |
+| `ReplaySettings`, `ReplayOptions`, `reference.conf` | The four settings, the two options, the checks at start-up |
 | `SyntheticRunSource`, `SourceModel` | The stand-in warehouse delivers rows as a real one does: nothing during the fixed cost of a query, then one run after the other over the rest of its time. Before, it made all rows of a batch at once and slept afterwards. And three new knobs hold one hour: it stops sending rows after a number of runs, for a number of seconds. Section 7.9 uses both |
 
 ### Not changed
@@ -557,7 +584,6 @@ A second run of the same command finds the hours in the store and pulls nothing.
 |---|---|
 | A line every 10 seconds | `-Preplay.progressSeconds=10` |
 | Only the lines for changes | `-Preplay.progressSeconds=0` |
-| A bar for every hour in flight | `-Preplay.progressStyle=bars` |
 | A stalled hour sooner | `-Preplay.stalledAfterSeconds=60` |
 | Every hour slow, as in office hours | `-Preplay.mock.sourceModel.drift=3` |
 | The replay lines from the start | Run the first command a second time: the store is warm then |
@@ -567,7 +593,7 @@ A second run of the same command finds the hours in the store and pulls nothing.
 
 Left out on purpose:
 
-- **No bar that is redrawn in place, and no colours.** Whole lines only (D17). The style `bars` draws its bars with plain characters, on lines that are printed again at every interval.
+- **No bar that is redrawn in place, and no colours.** Whole lines only (D17). The bars are drawn with plain characters, on lines that are printed again at every interval.
 - **No verdict shares in the heartbeat.** They stay on the `hour ... done` line.
 - **No exact total per hour from the worker.** A pull uses the pre-check's count of its hour. The worker could report the size of its own run id list, but that needs a new method on `RowSink`, which the organisation's source uses. The two counts come from the same query, so it is not worth a change of that interface.
 - **No time estimate before the pull starts.** The journey shows "about 6 h at 4 queries" in the plan line. It needs the speed of earlier pulls. The manifests hold it (`runs` and `syncMs`), so it is a small step after this one.
@@ -581,11 +607,12 @@ Agreed in review:
 
 - **The defaults of the display:** lines every 30 seconds, and stalled after 2 minutes. The first probe on the real warehouse should still check the 2 minutes: a good value is about three times the fixed cost of a query at 4 streams.
 - **A stalled hour is only reported (D19).** This change adds the display. It does not stop a worker.
+- **A line with a bar for every hour in flight (D17).** Decided after the first test of the code. The first design put all hours in flight on one line. That form is removed, and there is no setting for the style.
 
 Open questions:
 
 - **The 2 minutes on the real warehouse.** Nobody has measured the longest normal silence there. See the first point above.
-- **Long sessions.** A first pull of 14 days takes about 6 hours, which is about 720 pairs of lines at 30 seconds. Should the interval grow by itself after the first minutes, or is the setting enough? The design keeps one fixed interval, so that the engineer always knows when the next line is due.
+- **Long sessions.** A first pull of 14 days takes about 6 hours, which is about 720 heartbeats of up to 5 lines at 30 seconds. Should the interval grow by itself after the first minutes, or is the setting enough? The design keeps one fixed interval, so that the engineer always knows when the next line is due.
 
 ## 7.11 Where the code differs from the first design
 
@@ -603,5 +630,5 @@ The first version of this design was written before the code. These points were 
 | The warning of a replay | One text | `the worker answers, no run ends` for a replay | "The warehouse sends nothing" would be wrong there |
 | The knob that holds an hour | One knob | `replay.mock.sourceModel.stallHour`, `stallAfterRuns`, `stallSeconds` | Which hour, after how many runs, for how long |
 | The totals of the replay | Not said | The scheduler reads the list of wanted runs (`runsOf`) to know the runs to replay of every hour. Without the list it uses the manifest of the pack, and for an hour that is not pulled yet the pre-check's count | A session that replays only the runs that were wrong must not show the whole hour as its total |
-| The hours in flight | Always on one line | On one line, or with `replay.progress.style=bars` a line with a bar for every hour | Asked for in the first test of the code: a row of bars is easier to scan than a row of numbers. It is option C of D17, as a choice. The default did not change |
+| The hours in flight | All on one line: `2026112714 80% · 2026112715 67%` | A line for every hour, with a bar of 20 places | Decided in review after the first test of the code: a column of bars is easier to scan than a row of numbers. The price is more lines: up to 5 every 30 seconds for a pull with 4 queries, where the first design had 2 |
 | The end-to-end specs | Both commands hold an hour, stalled limit 1 s | `ReplaySyncCommandSpec` holds an hour, with a limit of 2 s. `ReplayCommandSpec` checks the lines without a held hour | Two reads have to see the silence, and one held hour of 5 seconds in the build is enough |
