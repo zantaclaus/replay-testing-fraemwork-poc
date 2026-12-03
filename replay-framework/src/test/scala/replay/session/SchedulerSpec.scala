@@ -362,7 +362,9 @@ class SchedulerSpec extends AnyWordSpec with Matchers with Eventually {
       // Each look is short: a Mockito timeout would hold the lock of the reporter, and the scheduler would wait for it.
       try eventually(timeout(5.seconds), interval(20.millis)) {
           verify(fixture.progressReporter).line(
-            s"hour 2026112812 done (1/3) · 50 runs · match 0.00% · $Shares · couldn't replay 100.00% · FAILED: $syncFailed"
+            text =
+              s"hour 2026112812 done (1/3) · 50 runs · match 0.00% · $Shares · couldn't replay 100.00% · FAILED: $syncFailed",
+            onPanel = s"hour 2026112812 FAILED: $syncFailed"
           )
         }
       finally release.countDown()

@@ -488,8 +488,12 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
         fixture.reporter.pulled(hour = second, manifest = manifest(hour = second, runs = 12000L))
         fixture.reporter.pullFailed(third)
         fixture.reporter.replayFailed(third)
-        fixture.line(seconds = 70, text = "hour 2026112714 FAILED: the sync worker exited with code 1, see sync.log")
-        fixture.line(seconds = 71, text = "hour 2026112714 done (2/3) · 18,000 runs · match 55.56% · FAILED")
+        // The line of a failed hour has its reason at the end. The panel shows the short form that comes with it.
+        fixture.clock.set(at(71))
+        fixture.reporter.line(
+          text = "hour 2026112714 done (2/3) · 18,000 runs · match 55.56% · FAILED: the sync worker exited with code 1",
+          onPanel = "hour 2026112714 FAILED: the sync worker exited with code 1, see sync.log"
+        )
         fixture.running(startedSeconds = 67L, workers = Vector("replay" -> second))
         fixture.replaying(hour = second, seconds = 75, runsTotal = 12000L, runsDone = 900L)
 
@@ -503,9 +507,9 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
           "            1 of 3 hours · 1 failed · 10,900 of 30,000 runs (36%)",
           "in flight   2026112713 [#...................]   7%   900 of 12,000 runs",
           "",
-          "changes     17:21:11  hour 2026112714 done (2/3) · 18,000 runs · match 55.56% · FAILED",
-          "            17:21:10  hour 2026112714 FAILED: the sync worker exited with code 1, see sync.log",
+          "changes     17:21:11  hour 2026112714 FAILED: the sync worker exited with code 1, see sync.log",
           "            17:21:06  hour 2026112713 pulled (1/2) · 12,000 runs · 11.18 GB of rows into 2.24 GB (5.0x) · 3m 1",
+          "            17:20:50  hour 2026112712 done (1/3) · 10,000 runs · match 100.00%",
           "",
           "hours       00     06     12     18",
           "20261127                  #rx",
@@ -700,6 +704,19 @@ class ProgressReporterSpec extends AnyWordSpec with Matchers with Eventually {
 
       fixture.printed(fixture.reporter.line("hour 2026112712 done (1/8) · 10,254 runs · match 95.95%")) shouldBe
         Vector(Level.INFO -> "hour 2026112712 done (1/8) · 10,254 runs · match 95.95%")
+    }
+
+    "print a line that has a shorter form for the panel as it is, too" in {
+      val fixture = new Fixture(Map.empty)
+
+      fixture.printed(
+        fixture.reporter.line(
+          text = "hour 2026112712 done (1/8) · 10,254 runs · match 0.00% · FAILED: the sync worker exited with code 1",
+          onPanel = "hour 2026112712 FAILED: the sync worker exited with code 1"
+        )
+      ) shouldBe Vector(
+        Level.INFO -> "hour 2026112712 done (1/8) · 10,254 runs · match 0.00% · FAILED: the sync worker exited with code 1"
+      )
     }
 
     "print nothing and draw no screen for a session it does not watch" in {

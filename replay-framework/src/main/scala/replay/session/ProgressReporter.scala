@@ -176,9 +176,12 @@ class ProgressReporter @Inject() (
 
   // A line of the session that must not come between the lines of a heartbeat. It says that something changed, so
   // the panel shows it too.
-  def line(text: String): Unit = synchronized {
+  def line(text: String): Unit = line(text = text, onPanel = text)
+
+  // The panel cuts a line at its width. A line whose end must not be lost there has a shorter form for the panel.
+  def line(text: String, onPanel: String): Unit = synchronized {
     log.info(text)
-    changed(text = text, atMs = clock.millis())
+    changed(text = onPanel, atMs = clock.millis())
   }
 
   // One read of every progress file. The timer calls it. A change of an hour is always printed, and the totals of

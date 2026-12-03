@@ -60,7 +60,7 @@ class Scheduler @Inject() (
     val pending = hours.map { hour =>
       pull(hour = hour, session = session, replayOptions = replayOptions)(syncQueue).map { pulled =>
         val result = pulled.flatMap(_ => packReader.manifest(dataLayout.packDirectory(hour)).left.map(_.message))
-        result.left.foreach(reason => progressReporter.line(s"hour ${hour.key} FAILED: $reason"))
+        result.left.foreach(reason => progressReporter.line(failed(hour = hour, reason = reason)))
         hour -> result
       }(syncQueue)
     }
@@ -218,10 +218,18 @@ class Scheduler @Inject() (
   }
 
   // Counting the hour and printing its line is one step, so the lines come in the order of their numbers.
+  // The line of a failed hour has the reason at its end, where the panel would cut it off. So the panel gets the
+  // line that a failed pull of `replaySync` prints.
   private def finish(outcome: HourOutcome, progress: Scheduler.Progress): HourOutcome = progress.synchronized {
-    progressReporter.line(progress.line(outcome))
+    val text = progress.line(outcome)
+    outcome.summary.failure match {
+      case Some(reason) => progressReporter.line(text = text, onPanel = failed(hour = outcome.hour, reason = reason))
+      case None => progressReporter.line(text)
+    }
     outcome
   }
+
+  private def failed(hour: HourId, reason: String): String = s"hour ${hour.key} FAILED: $reason"
 
   // A failed hour leaves its summary on disk too, so that the reports can be written again later with the hour in
   // them. Resume ignores a summary that is not done, and runs the hour again.
