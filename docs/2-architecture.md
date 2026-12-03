@@ -330,7 +330,7 @@ The coverage verdict is a pure function:
 - **Packs are not tied to the fingerprint**, because recorded data does not depend on the code. They are tied to the pack schema version and the adapter's data config.
 - **Isolation.** One hour, one process. A failed worker fails its hour only. The hour's runs are counted as "Couldn't replay: unit failed".
 - **Cleanup.**
-  - Staging is deleted when a sync unit ends, whatever the outcome, and by a shutdown hook on interrupt.
+  - Staging is deleted when a sync unit ends, whatever the outcome, and by a shutdown hook on interrupt. The hook first stops every worker and waits until they have ended, and no worker starts after it.
   - The commands `replay`, `replaySync` and `replayClean` first sweep staging left by a dead process, sessions older than 7 days, and packs unused for 7 days. A dry run sweeps nothing. The other commands only read, so they never delete what they are about to report or compare.
   - When a session starts and the store would outgrow its cap, packs of hours outside the session's window are evicted, oldest first. The pre-check only decides whether that makes enough room. If it does not, the session is refused and nothing is deleted.
   - With `retain=none`, a pack is deleted as soon as its replay unit ends, whatever the outcome.

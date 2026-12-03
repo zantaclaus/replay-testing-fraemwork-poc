@@ -323,7 +323,7 @@ What these numbers do not prove:
 | JDBC data source | **Built, never run against a real warehouse** | Three queries, each filtered on `datadate` and `hour`, nothing sorted or grouped on the server. Specs check the SQL text, the bound values and the row mapping with Mockito on the JDBC types. The dialect and the column types of the real warehouse still have to be confirmed |
 | Commands | **Built**, all seven | `replay`, `replaySync`, `replayRun`, `replayCompare`, `replayReport`, `replayProbe`, `replayClean` |
 | Middle loop | **Built** | `-Preplay.runsOf=<session> -Preplay.verdicts=...` replays only the runs that were not a Match |
-| Specs | **Built**: 94 spec classes and 651 tests in the framework, 2 spec classes and 19 tests in the sample agent | Every source file of the framework has a spec of its own, except two that hold only interfaces. The framework has an end-to-end spec on a small test agent of its own (`ReplayCommandSpec`), and the sample agent has another |
+| Specs | **Built**: 94 spec classes and 652 tests in the framework, 2 spec classes and 19 tests in the sample agent | Every source file of the framework has a spec of its own, except two that hold only interfaces. The framework has an end-to-end spec on a small test agent of its own (`ReplayCommandSpec`), and the sample agent has another |
 
 ### Compiler noise the coverage gap list leaves out
 
@@ -382,7 +382,7 @@ What we expect to break:
 
 ## 4.11 Defects that the specs found
 
-Writing a spec for every class showed about 30 defects in the main code. They are fixed, each with a spec, except the weak points at the end of this section.
+Writing a spec for every class showed about 30 defects in the main code. They are fixed, each with a spec, except the weak points at the end of this section. The last row of the table came later, from a real session.
 
 ### What was fixed
 
@@ -408,6 +408,7 @@ Writing a spec for every class showed about 30 defects in the main code. They ar
 | Settings | Only four limits were checked | Six more groups of limits are checked at start-up |
 | Stand-in warehouse | Made-up runs repeated from hour to hour. A fetch by id invented a run for any id. A slot stayed taken when a sleeping query was interrupted. Two instances in one JVM could give a slot the same name | Each is fixed |
 | Fingerprint | Names and contents went into the digest without their lengths | The lengths are part of it |
+| Interrupt | An interrupt stopped the workers that ran, but the queues of the scheduler could still start the workers of the hours that waited. Nothing stopped these: they pulled their hours to the end, the staging folder of the session stayed, and they counted against the cap of the warehouse, so that the stand-in refused a session that was started right after (R15, N2). A real session that was stopped with Ctrl-C showed it, not a spec | After a stop, `WorkerLauncher` starts no worker. The stop returns when the stopped workers have ended, so the staging folder is removed after them |
 
 Two of these changes show to a user: a session of an older build cannot be resumed (its fingerprint was made another way, and the code changed anyway), and the made-up data of the stand-in warehouse differs from before.
 
@@ -419,4 +420,3 @@ Two of these changes show to a user: a session of an older build cannot be resum
 - **The HTML page** compares a rule status with the literal "approved", because the page cannot read the Scala constant.
 - **Branches that no spec reaches** without a change of main code: a write that fails in the middle of a pack, the move of a finished pack that fails, the scheduler's pools after a worker future throws, an empty environment variable, the missing page template, and the shutdown hooks.
 - **`ReplayModule`** is not tested with the real warehouse source, because no spec may use it.
-- **An interrupt can leave workers behind** (`session/WorkerLauncher.scala`, and the shutdown hooks of `ReplayCommand` and `ReplaySyncCommand`). The hook stops the workers that run. But the queues of the scheduler can still start the workers of the next hours before the JVM ends, and nothing stops these. It was found when the live panel was tried with Ctrl-C on a `replaySync`: two such workers pulled their hours to the end, the staging folder of the session stayed, and the stand-in warehouse refused a session that was started 40 seconds later, because it counted 6 queries. R15 and N2 are not kept in this case. The live panel did not change this code, and the defect is not fixed yet.

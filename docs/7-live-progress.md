@@ -898,7 +898,7 @@ $
 - **There is no last screen and no line after it.** Gradle leaves the terminal when Ctrl-C is pressed, so a session that is stopped prints nothing more. This is the same without the panel.
 - **Nothing is left to restore.** The panel changed no mode of the terminal.
 - **`console.log` has the lines up to that moment.** The session id is in the first line of the screen, and `-Preplay.resume=<session>` goes on with the session.
-- **The workers are stopped as before.** In this trial no worker was left 5 seconds later. The defect of [4-code-design.md, section 4.11](4-code-design.md#411-defects-that-the-specs-found) is not changed by the panel: the queues can still start the workers of the next hours while the session ends.
+- **Every worker is stopped, and none starts after the stop.** This was not so before the panel was tried with Ctrl-C. A `replaySync` that was stopped while 2 hours waited left the workers of these 2 hours behind. They pulled their hours to the end, for 1 minute and 42 seconds, and a start of the same command in that time was refused by the stand-in warehouse: it counted 6 queries, and its cap is 4. This is fixed with the panel ([4-code-design.md, section 4.11](4-code-design.md#411-defects-that-the-specs-found)). After the fix, two `replaySync` sessions and a `replay` were stopped one after the other, each while hours waited: a second later no worker ran, the staging folder of the session was gone, and the next session started at once and found the pulled hours in the store.
 
 ### An hour that fails
 
@@ -1001,6 +1001,7 @@ Tried by hand, with the sample agent on the stand-in warehouse. Every session ra
 | `replaySync` without the two flags | The lines, with the `live panel` line. Gradle draws its own status under them, as before |
 | `replaySync` with the two flags and `panelIntervalMs=0` | The lines, and no `live panel` line |
 | `replay`, stopped with Ctrl-C after 40 seconds | "A session that is stopped" above |
+| Two `replaySync` sessions and a `replay`, each stopped with Ctrl-C while hours waited, and each started right after the one before | No worker runs a second after the stop, the staging folder is gone, and the next session finds the pulled hours in the store |
 | `replay` with two hours that cannot be put into the store | "An hour that fails" above |
 
 Not tried: a terminal program with a person in front of it, a terminal narrower than 110 columns, Windows, and the real warehouse.
