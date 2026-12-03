@@ -5,6 +5,7 @@ import com.google.inject.Singleton
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import replay.config.ReplayOptions
 import replay.config.ReplaySettings
 import replay.coverage.CoverageAgent
@@ -33,7 +34,14 @@ class WorkerLauncher @Inject() (
   private val WorkerMain = "replay.cli.UnitWorkerMain"
   private val OutOfMemoryExit = 3
 
+  // A stopped worker gets this long to end, so that what it left behind can be removed after it.
+  private val StopWaitSeconds = 5L
+
   private val running = new ConcurrentHashMap[Process, RunningWorker]()
+  // R15, N2: an interrupt stops the session, and from then on no worker may start. The queues of the scheduler still
+  // hand over the next hours while the JVM ends. A worker that starts then would run to its end with nothing to stop
+  // it, and it would count against the cap of the warehouse.
+  private var stopped = false
 
   def run(step: String, hour: HourId, session: String, replayOptions: ReplayOptions): Either[String, Unit] =
     Try {
@@ -50,27 +58,48 @@ class WorkerLauncher @Inject() (
       builder.redirectErrorStream(true).redirectOutput(log.toFile)
       // The classpath goes through the environment: it is too long for some command lines.
       builder.environment().put("CLASSPATH", System.getProperty("java.class.path"))
-      val process = builder.start()
-      running.put(
-        process,
-        RunningWorker(
-          step = step,
-          hour = hour,
-          session = session,
-          pid = process.pid(),
-          startedAtMs = System.currentTimeMillis()
-        )
-      )
-      val exit = process.waitFor()
-      running.remove(process)
-      exit -> log
+      start(builder = builder, step = step, hour = hour, session = session).map { process =>
+        val exit = process.waitFor()
+        running.remove(process)
+        exit -> log
+      }
     }.toEither.left.map(error => s"the $step worker could not start: $error").flatMap {
-      case (0, _) => Right(())
-      case (OutOfMemoryExit, _) => Left(s"the $step worker ran out of memory (heap ${replaySettings.heapMb} MB)")
-      case (exit, log) => Left(s"the $step worker exited with code $exit, see $log")
+      case None => Left(s"the $step worker was not started: the session is stopped")
+      case Some((0, _)) => Right(())
+      case Some((OutOfMemoryExit, _)) =>
+        Left(s"the $step worker ran out of memory (heap ${replaySettings.heapMb} MB)")
+      case Some((exit, log)) => Left(s"the $step worker exited with code $exit, see $log")
     }
 
-  def stopAll(): Unit = running.keySet.asScala.foreach(_.destroyForcibly())
+  // Stops every worker that runs, and lets no worker start afterwards. It returns when the workers have ended.
+  def stopAll(): Unit = {
+    val stopping = synchronized {
+      stopped = true
+      running.keySet.asScala.toVector
+    }
+    stopping.foreach(_.destroyForcibly())
+    stopping.foreach(process => Try(process.waitFor(StopWaitSeconds, TimeUnit.SECONDS)))
+  }
+
+  // A start and a stop never overlap, so no worker can start behind a stop.
+  private def start(builder: ProcessBuilder, step: String, hour: HourId, session: String): Option[Process] =
+    synchronized {
+      if (stopped) None
+      else {
+        val process = builder.start()
+        running.put(
+          process,
+          RunningWorker(
+            step = step,
+            hour = hour,
+            session = session,
+            pid = process.pid(),
+            startedAtMs = System.currentTimeMillis()
+          )
+        )
+        Some(process)
+      }
+    }
 
   // R16: which process runs which step of which hour, for the progress on the console.
   def runningWorkers: Vector[RunningWorker] =

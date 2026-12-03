@@ -28,6 +28,7 @@ import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters._
 
 // The launcher starts real worker JVMs, so this spec starts only two: one that ends well and one that is stopped.
+// The cases after a stop start none.
 // Both run the sync step of a made-up hour of the fixture agent. ReplayCommandSpec covers the replay step.
 class WorkerLauncherSpec extends AnyWordSpec with Matchers with Eventually {
 
@@ -104,6 +105,8 @@ class WorkerLauncherSpec extends AnyWordSpec with Matchers with Eventually {
       }
       val children = ProcessHandle.current().children().iterator().asScala.map(_.pid()).toVector
       fixture.launcher.stopAll()
+      // The stop returns when the worker has ended: what the worker left behind can be removed right after it.
+      val aliveAfterStop = ProcessHandle.of(pids.head).map[Boolean](_.isAlive).orElse(false)
 
       workers.map(_.copy(startedAtMs = 0L)) shouldBe
         Vector(RunningWorker(step = "sync", hour = hour, session = Session, pid = pids.head, startedAtMs = 0L))
@@ -114,7 +117,25 @@ class WorkerLauncherSpec extends AnyWordSpec with Matchers with Eventually {
       Await.result(awaitable = ended, atMost = 20.seconds) shouldBe
         Left(s"the sync worker exited with code $Killed, see ${fixture.unit.resolve("sync.log")}")
       children should contain(pids.head)
+      aliveAfterStop shouldBe false
       fixture.launcher.runningPids shouldBe Vector.empty
+    }
+
+    "start no worker after it was told to stop, so an hour that still waited cannot run on behind an interrupt" in {
+      val fixture = new Fixture(sourceTimeScale = 0)
+      doReturn(Vector.empty[String])
+        .when(fixture.coverageAgent)
+        .jvmArguments(fixture.unit.resolve(DataLayout.CoverageFile))
+      fixture.launcher.stopAll()
+
+      Vector(Scheduler.SyncStep, Scheduler.ReplayStep).map(fixture.run) shouldBe Vector(
+        Left("the sync worker was not started: the session is stopped"),
+        Left("the replay worker was not started: the session is stopped")
+      )
+
+      fixture.launcher.runningPids shouldBe Vector.empty
+      Files.exists(fixture.unit.resolve("sync.log")) shouldBe false
+      Files.exists(fixture.layout.packDirectory(hour)) shouldBe false
     }
 
     "ask the coverage agent for the JVM arguments of a replay worker, and say when a worker cannot start" in {
