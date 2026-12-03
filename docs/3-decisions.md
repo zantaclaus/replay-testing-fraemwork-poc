@@ -189,6 +189,7 @@ This is the main decision of the four. The pull runs in a worker JVM, and the co
 
 **Decision: D**, every 30 seconds, with the first lines after 5 seconds. The lines themselves are in [7-live-progress.md, section 7.6](7-live-progress.md#76-what-the-console-shows).
 
+- **Option C is there as a choice.** With `replay.progress.style=bars` the totals line stays, and every hour in flight gets a line of its own with a bar drawn in plain characters. It was added after the first test of the code, because a row of bars is easier to scan than a row of numbers. The price is the one named above: more lines. So it is not the default.
 - **The stage the session waits for** is the pull while hours remain to pull, and the replay after that. While the pull runs, the replay shows through its `hour ... done` lines, as today.
 - **Every line has a label** (`pulling`, `in flight`, `replaying`), so each line can be read and searched on its own.
 - **Why 30 seconds:** in the source model a batch of 2,000 runs takes 17 to 35 seconds. So nearly every line shows new runs, and the engineer waits half a minute at most to see that the pull is alive.

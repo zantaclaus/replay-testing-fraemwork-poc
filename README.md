@@ -78,6 +78,7 @@ The options people use most:
 | No coverage measurement | `-Preplay.coverage=false` | replay workers start without the coverage agent |
 | Progress lines more or less often | `-Preplay.progressSeconds=10` | the two progress lines come every 10 seconds, not every 30. With 0, only the lines for changes are printed |
 | Another limit for a stalled hour | `-Preplay.stalledAfterSeconds=300` | an hour with no new data for this long gets a warning. The default is 120 |
+| A bar for every hour in flight | `-Preplay.progressStyle=bars` | every hour in flight gets a line of its own with a bar, in place of the one `in flight` line |
 | Reports in another folder | `-Preplay.reportRoot=/some/folder` | inside a git work tree, a folder that git does not ignore is refused |
 | The stand-in warehouse in real time | `-Preplay.mock.sourceModel.timeScale=1` | sync takes as long as [section 3.3 of the requirements](docs/0-requirements.md#33-observed-source-behaviour) says |
 
@@ -96,6 +97,16 @@ A session says every 30 seconds how far it is. These lines are from a pull of 8 
 
 - **`pulling`** has the totals: hours and runs pulled, bytes received, the speed, and an estimate of the time left. When no pull is left, the line is `replaying`.
 - **`in flight`** has every hour that is pulled right now, with the share of its runs that is in the pack.
+- **`-Preplay.progressStyle=bars`** gives every hour in flight a line of its own with a bar, in place of the one `in flight` line:
+
+  ```
+  08:25:17 INFO    pulling     2 of 6 hours · 6,712 of 14,223 runs (47%) · 0.6 GB of rows · 71 runs/s · 5 MB/s · about 2 min left
+  08:25:17 INFO    in flight   2026112714 [#########...........]  46% quiet 30 s
+  08:25:17 INFO    in flight   2026112715 [###############.....]  79%
+  08:25:17 INFO    in flight   2026112716 [###.................]  16%
+  08:25:17 INFO    in flight   2026112717 [....................]   0%
+  ```
+
 - **An hour with no new data for 2 minutes** gets a warning line, and reads `STALLED` on the `in flight` line. The tool reports it and keeps waiting. It does not stop the hour.
 
 Every line is explained in [docs/7-live-progress.md, section 7.6](docs/7-live-progress.md#76-what-the-console-shows).
@@ -138,7 +149,7 @@ docs/                            the requirements and the design
 
 ## Status
 
-Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R16, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, live progress on the console, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 592 specs on this branch. One of them replays a small test agent end to end, worker JVMs included. The sample agent, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
+Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R16, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, live progress on the console, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 596 specs on this branch. One of them replays a small test agent end to end, worker JVMs included. The sample agent, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
 
 What is not proven:
 

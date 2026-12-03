@@ -301,7 +301,7 @@ What these numbers do not prove:
 | R13 resource evidence | **Built** | The scheduler samples its heap, the process memory of all JVMs and the disk every 5 s. Every worker samples its heap every 2 s. `resources.csv`, and four charts of at most 600 points with the line broken at gaps. Process memory comes from `ps` (macOS and Linux) |
 | R14 pre-checks | **Built** | Hours with data, free disk, store cap. The pre-check deletes nothing, also not on a dry run |
 | R15 cleanup | **Built** | No raw rows on disk. Staging removed on every outcome and on interrupt. When `replay`, `replaySync` or `replayClean` starts: sessions older than 7 days, packs unused for 7 days, staging of a dead process. `replayClean` on request |
-| R16 live progress | **Built**, tried on the mock | Every worker writes a progress file every 2 s. The scheduler prints two lines every 30 s (`pulling` or `replaying`, and `in flight`), a `pulled` line for every hour, a `counting runs` line in a long pre-check, and a warning when an hour sends nothing for 2 minutes. A stalled hour is reported and not stopped (D19). The design is [7-live-progress.md](7-live-progress.md) |
+| R16 live progress | **Built**, tried on the mock | Every worker writes a progress file every 2 s. The scheduler prints two lines every 30 s (`pulling` or `replaying`, and `in flight`), a `pulled` line for every hour, a `counting runs` line in a long pre-check, and a warning when an hour sends nothing for 2 minutes. A stalled hour is reported and not stopped (D19). With `-Preplay.progressStyle=bars` every hour in flight gets a line of its own with a bar. The design is [7-live-progress.md](7-live-progress.md) |
 | N1 speed | **Built**, measured on the mock | Section 4.7 |
 | N2 warehouse load | **Built** | One setting. The stand-in refuses queries above the cap |
 | N3 memory | **Built** | Fixed heap per JVM, streaming everywhere |
@@ -317,7 +317,7 @@ What these numbers do not prove:
 | JDBC data source | **Built, never run against a real warehouse** | Three queries, each filtered on `datadate` and `hour`, nothing sorted or grouped on the server. Specs check the SQL text, the bound values and the row mapping with Mockito on the JDBC types. The dialect and the column types of the real warehouse still have to be confirmed |
 | Commands | **Built**, all seven | `replay`, `replaySync`, `replayRun`, `replayCompare`, `replayReport`, `replayProbe`, `replayClean` |
 | Middle loop | **Built** | `-Preplay.runsOf=<session> -Preplay.verdicts=...` replays only the runs that were not a Match |
-| Specs | **Built**: 90 spec classes and 592 tests in the framework, 2 spec classes and 19 tests in the sample agent | Every source file of the framework has a spec of its own, except two that hold only interfaces. The framework has an end-to-end spec on a small test agent of its own (`ReplayCommandSpec`), and the sample agent has another |
+| Specs | **Built**: 90 spec classes and 596 tests in the framework, 2 spec classes and 19 tests in the sample agent | Every source file of the framework has a spec of its own, except two that hold only interfaces. The framework has an end-to-end spec on a small test agent of its own (`ReplayCommandSpec`), and the sample agent has another |
 
 ### Compiler noise the coverage gap list leaves out
 

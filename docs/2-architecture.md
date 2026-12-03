@@ -295,6 +295,7 @@ Store size is `raw bytes / compression ratio`:
 | How often a worker writes its progress file | `replay.progress.workerIntervalMs` | none | 2000 |
 | Silence after which an hour is stalled (R16) | `replay.progress.stalledAfterSeconds` | `-Preplay.stalledAfterSeconds` | 120 |
 | Share of the usual speed under which an hour is slow | `replay.progress.slowBelow` | none | 0.5 |
+| How the hours in flight are printed | `replay.progress.style` | `-Preplay.progressStyle` | `lines`: all on one line. `bars` gives every hour a line with a bar |
 
 The N2 cap is enforced in one place: the scheduler starts at most that many sync workers, and each worker has exactly one connection.
 

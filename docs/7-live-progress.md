@@ -12,7 +12,7 @@ The design in short:
 - **The scheduler prints them.** Every 30 seconds it reads these files and prints two lines: the totals of the pull, and the hours in flight. The first lines come after 5 seconds.
 - **Silence gets a name.** An hour with no new data for 2 minutes is reported as `STALLED`, with the time it has been silent. The tool reports it and does not stop it.
 - **The constraints hold.** Whole lines only, counts only (S2), and no new warehouse query (N2).
-- **The size of the change:** 7 new source files, 13 changed classes, 4 settings, one new requirement (R16). The interface to the warehouse does not change.
+- **The size of the change:** 7 new source files, 13 changed classes, 5 settings, one new requirement (R16). The interface to the warehouse does not change.
 
 ## 7.1 The problem
 
@@ -94,7 +94,7 @@ The four decisions of this design are in [3-decisions.md](3-decisions.md), each 
 | Decision | Question | Choice |
 |---|---|---|
 | [D16](3-decisions.md#d16-how-the-progress-of-a-worker-reaches-the-console) | How does the progress of a worker reach the console? | The worker writes a small progress file, and the scheduler reads it on a timer |
-| [D17](3-decisions.md#d17-what-the-console-prints-and-when) | What does the console print, and when? | Two lines on a timer (the totals, and the hours in flight), and a line at once when something changes. Every 30 seconds, the first lines after 5 seconds |
+| [D17](3-decisions.md#d17-what-the-console-prints-and-when) | What does the console print, and when? | Two lines on a timer (the totals, and the hours in flight), and a line at once when something changes. Every 30 seconds, the first lines after 5 seconds. As a choice, the hours in flight get a line with a bar each |
 | [D18](3-decisions.md#d18-how-slow-and-stalled-are-told-apart) | How are slow and stalled told apart? | Fixed limits, one setting each. Stalled: no new data for 2 minutes. Slow: under half the speed of the other hours |
 | [D19](3-decisions.md#d19-what-the-tool-does-about-a-stalled-hour) | What does the tool do about a stalled hour? | It only reports it. What ends a stalled hour stays as it was |
 
@@ -188,8 +188,9 @@ Every limit is one setting, as everywhere else.
 | `replay.progress.workerIntervalMs` | none | 2000 | How often a worker writes its file |
 | `replay.progress.stalledAfterSeconds` | `-Preplay.stalledAfterSeconds` | 120 | No new data for this long: the hour is stalled |
 | `replay.progress.slowBelow` | none | 0.5 | Under this share of the usual speed, an hour is slow |
+| `replay.progress.style` | `-Preplay.progressStyle` | `lines` | How the hours in flight are printed. `lines` puts all of them on one line. `bars` gives every hour a line of its own with a bar (section 7.6) |
 
-Refused at start-up: an interval below 0, a `workerIntervalMs` or a `stalledAfterSeconds` below 1, and a `slowBelow` outside 0 to 1. With 0, no hour is called slow.
+Refused at start-up: an interval below 0, a `workerIntervalMs` or a `stalledAfterSeconds` below 1, a `slowBelow` outside 0 to 1, and a style that is not `lines` or `bars`. With a `slowBelow` of 0, no hour is called slow.
 
 The interval of the lines should stay well above the interval of the workers. To try a line every second, also set `replay.progress.workerIntervalMs` to a few hundred milliseconds.
 
@@ -285,6 +286,7 @@ This is the run of section 7.1 again, after the change: the same 8 hours and the
 | `2026112714 starting` | The worker of the hour has started and has not begun its step yet. `finishing` means that the step writes its last files |
 | `hour ... pulled (3/8)` | The pack of this hour is in the store: its runs, the bytes of its rows, its size on disk, and how long the pull took |
 | `replaying` | The same totals for the replay, once no pull is left. Its `in flight` line shows the hours that are replayed right now |
+| `2026112714 [#########...........]  46%` | With the style `bars`: the same share as a bar of 20 places, one line for each hour |
 
 ### `replaySync`
 
@@ -320,6 +322,58 @@ A short pull under `replaySync`: 6 small hours (`-Preplay.mock.runsPerHour=3000 
 
 - **The line `hour ... in the store` became the `pulled` line,** so that both commands say it in the same words.
 - **The held hour has no `moves again` line here.** It moved again and was complete before the next read, so its `pulled` line says it.
+
+### Bars for the hours in flight
+
+With `-Preplay.progressStyle=bars`, every hour in flight gets a line of its own with a bar, in place of the one `in flight` line. Everything else stays the same: the totals line, the `pulled` and `done` lines, and the warning.
+
+This is the short run of the `replaySync` example above, as a `replay` with bars: 6 small hours in batches of 500 runs, and hour 2026112714 held for 170 seconds.
+
+```text
+08:23:47 INFO    pulling     0 of 6 hours · 0 of 14,223 runs (0%) · 0.0 GB of rows · 0 MB/s · time left not known
+08:23:47 INFO    in flight   2026112712 [....................]   0%
+08:23:47 INFO    in flight   2026112713 [....................]   0%
+08:23:47 INFO    in flight   2026112714 [....................]   0%
+08:23:47 INFO    in flight   2026112715 [....................]   0%
+08:24:17 INFO    pulling     0 of 6 hours · 2,000 of 14,223 runs (14%) · 0.2 GB of rows · 66 runs/s · 7 MB/s · about 3 min left
+08:24:17 INFO    in flight   2026112712 [######..............]  34%
+08:24:17 INFO    in flight   2026112713 [#####...............]  28%
+08:24:17 INFO    in flight   2026112714 [####................]  23%
+08:24:17 INFO    in flight   2026112715 [###.................]  19%
+...
+08:25:17 INFO    pulling     2 of 6 hours · 6,712 of 14,223 runs (47%) · 0.6 GB of rows · 71 runs/s · 5 MB/s · about 2 min left
+08:25:17 INFO    in flight   2026112714 [#########...........]  46% quiet 30 s
+08:25:17 INFO    in flight   2026112715 [###############.....]  79%
+08:25:17 INFO    in flight   2026112716 [###.................]  16%
+08:25:17 INFO    in flight   2026112717 [....................]   0%
+08:25:22 INFO    hour 2026112713 done (2/6) · 3,212 runs · match 96.01% · expected difference 1.53% · mismatch 1.65% · couldn't replay 0.81%
+08:25:47 INFO    pulling     2 of 6 hours · 8,212 of 14,223 runs (57%) · 0.7 GB of rows · 66 runs/s · 5 MB/s · about 2 min left
+08:25:47 INFO    in flight   2026112714 [#########...........]  46% quiet 1m 00s
+08:25:47 INFO    in flight   2026112715 [###################.]  99%
+08:25:47 INFO    in flight   2026112716 [######..............]  33%
+08:25:47 INFO    in flight   2026112717 [##..................]  14%
+08:25:51 INFO    hour 2026112715 pulled (3/6) · 2,525 runs · 0.21 GB of rows into 0.05 GB (4.5x) · 2m 07s
+08:26:06 INFO    hour 2026112715 done (3/6) · 5,737 runs · match 95.96% · expected difference 1.52% · mismatch 1.64% · couldn't replay 0.89%
+08:26:17 INFO    pulling     3 of 6 hours · 10,237 of 14,223 runs (71%) · 0.9 GB of rows · 66 runs/s · 6 MB/s · about 1 min left
+08:26:17 INFO    in flight   2026112714 [#########...........]  46% quiet 1m 30s
+08:26:17 INFO    in flight   2026112716 [#############.......]  67%
+08:26:17 INFO    in flight   2026112717 [########............]  44%
+08:26:47 WARNING hour 2026112714 pull STALLED · no new data for 2m 00s at 1,000 of 2,133 runs · the worker answers, the warehouse sends nothing · the tool keeps waiting
+08:26:47 INFO    pulling     3 of 6 hours · 11,237 of 14,223 runs (79%) · 1.0 GB of rows · 53 runs/s · 3 MB/s · about 1 min left (1 hour stalled)
+08:26:47 INFO    in flight   2026112714 [#########...........]  46% STALLED 2m 00s
+08:26:47 INFO    in flight   2026112716 [################....]  84%
+08:26:47 INFO    in flight   2026112717 [###########.........]  58%
+...
+08:27:43 INFO    hour 2026112714 pulled (6/6) · 2,133 runs · 0.18 GB of rows into 0.04 GB (4.6x) · 3m 59s
+08:27:47 INFO    replaying   5 of 6 hours · 12,461 of 14,223 runs (87%) · 77 runs/s · about 1 min left
+08:27:47 INFO    in flight   2026112714 [###.................]  17%
+08:27:51 INFO    hour 2026112714 done (6/6) · 14,223 runs · match 96.09% · expected difference 1.48% · mismatch 1.62% · couldn't replay 0.81%
+```
+
+- **A bar has 20 places** and is rounded down, like the share next to it. It is drawn with `#` and `.`, so it reads the same on a console that is not UTF-8.
+- **The bars are printed again at every interval.** They are not redrawn in place. Gradle passes on whole lines from the tool, and it owns the last line of the terminal for its own status (D17).
+- **The price is more lines:** one for each hour in flight, so up to 5 lines every 30 seconds for a pull with 4 queries, where the default prints 2. That is why `lines` stays the default.
+- **The word of an hour stands after its share,** as on the one line: `quiet 30 s`, `slow`, `STALLED 2m 00s`, and `starting` or `finishing` in place of the share.
 
 ### A stalled hour
 
@@ -414,7 +468,7 @@ Where the other documents hold it:
 | Document | Section | What is there |
 |---|---|---|
 | [1-user-journey.md](1-user-journey.md) | 1.4, step 1, and 1.5 | The lines in the journey, and the row "A pull sends nothing for 2 minutes" |
-| [2-architecture.md](2-architecture.md) | 2.4, 2.5, 2.11, 2.16 | The progress file in the process model and in the layout, the four settings, the row for R16 |
+| [2-architecture.md](2-architecture.md) | 2.4, 2.5, 2.11, 2.16 | The progress file in the process model and in the layout, the five settings, the row for R16 |
 | [3-decisions.md](3-decisions.md) | D16 to D19 | The decisions |
 | [4-code-design.md](4-code-design.md) | 4.3, 4.4, 4.6, 4.8 | The package `replay.progress`, the classes on the path of a run, the knobs of the stand-in warehouse, the status |
 
@@ -447,7 +501,7 @@ Where the other documents hold it:
 | `Scheduler` | Starts the reporter with the runs to expect of every hour, and stops it when the session ends. Tells it when an hour is pulled, replayed or failed. `syncOnly` takes the expected runs. The hour lines go through the reporter. The `done` line is printed when the replay ends, and no longer as one more task on the replay queue |
 | `ReplaySyncCommand` | Passes the counts of the plan to `syncOnly` |
 | `Prechecks` | Prints a `counting runs` line when 30 seconds have passed since its last line |
-| `ReplaySettings`, `ReplayOptions`, `reference.conf` | The four settings, the two options, the checks at start-up |
+| `ReplaySettings`, `ReplayOptions`, `reference.conf` | The five settings, the three options, the checks at start-up |
 | `SyntheticRunSource`, `SourceModel` | The stand-in warehouse delivers rows as a real one does: nothing during the fixed cost of a query, then one run after the other over the rest of its time. Before, it made all rows of a batch at once and slept afterwards. And three new knobs hold one hour: it stops sending rows after a number of runs, for a number of seconds. Section 7.9 uses both |
 
 ### Not changed
@@ -503,6 +557,7 @@ A second run of the same command finds the hours in the store and pulls nothing.
 |---|---|
 | A line every 10 seconds | `-Preplay.progressSeconds=10` |
 | Only the lines for changes | `-Preplay.progressSeconds=0` |
+| A bar for every hour in flight | `-Preplay.progressStyle=bars` |
 | A stalled hour sooner | `-Preplay.stalledAfterSeconds=60` |
 | Every hour slow, as in office hours | `-Preplay.mock.sourceModel.drift=3` |
 | The replay lines from the start | Run the first command a second time: the store is warm then |
@@ -512,7 +567,7 @@ A second run of the same command finds the hours in the store and pulls nothing.
 
 Left out on purpose:
 
-- **No bar and no colours.** Whole lines only (D17).
+- **No bar that is redrawn in place, and no colours.** Whole lines only (D17). The style `bars` draws its bars with plain characters, on lines that are printed again at every interval.
 - **No verdict shares in the heartbeat.** They stay on the `hour ... done` line.
 - **No exact total per hour from the worker.** A pull uses the pre-check's count of its hour. The worker could report the size of its own run id list, but that needs a new method on `RowSink`, which the organisation's source uses. The two counts come from the same query, so it is not worth a change of that interface.
 - **No time estimate before the pull starts.** The journey shows "about 6 h at 4 queries" in the plan line. It needs the speed of earlier pulls. The manifests hold it (`runs` and `syncMs`), so it is a small step after this one.
@@ -548,4 +603,5 @@ The first version of this design was written before the code. These points were 
 | The warning of a replay | One text | `the worker answers, no run ends` for a replay | "The warehouse sends nothing" would be wrong there |
 | The knob that holds an hour | One knob | `replay.mock.sourceModel.stallHour`, `stallAfterRuns`, `stallSeconds` | Which hour, after how many runs, for how long |
 | The totals of the replay | Not said | The scheduler reads the list of wanted runs (`runsOf`) to know the runs to replay of every hour. Without the list it uses the manifest of the pack, and for an hour that is not pulled yet the pre-check's count | A session that replays only the runs that were wrong must not show the whole hour as its total |
+| The hours in flight | Always on one line | On one line, or with `replay.progress.style=bars` a line with a bar for every hour | Asked for in the first test of the code: a row of bars is easier to scan than a row of numbers. It is option C of D17, as a choice. The default did not change |
 | The end-to-end specs | Both commands hold an hour, stalled limit 1 s | `ReplaySyncCommandSpec` holds an hour, with a limit of 2 s. `ReplayCommandSpec` checks the lines without a held hour | Two reads have to see the silence, and one held hour of 5 seconds in the build is enough |
