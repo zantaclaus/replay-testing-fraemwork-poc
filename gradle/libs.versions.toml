@@ -11,6 +11,12 @@ junitPlatform = "1.11.4"
 jacoco = "0.8.12"
 scalafmt = "3.8.3"
 mysqlConnector = "8.4.0"
+# The Replay App demo only (replay-app/). The framework does not use these.
+tapir = "1.14.2"
+h2 = "2.5.252"
+flyway = "13.14.0"
+hikari = "7.1.0"
+slf4j = "2.0.20"
 
 [libraries]
 scala-library = { module = "org.scala-lang:scala-library", version.ref = "scala" }
@@ -28,3 +34,12 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 junit-platform-engine = { module = "org.junit.platform:junit-platform-engine", version.ref = "junitPlatform" }
 mysql-connector = { module = "com.mysql:mysql-connector-j", version.ref = "mysqlConnector" }
 jacoco-core = { module = "org.jacoco:org.jacoco.core", version.ref = "jacoco" }
+tapir-netty-server = { module = "com.softwaremill.sttp.tapir:tapir-netty-server_2.13", version.ref = "tapir" }
+tapir-json-circe = { module = "com.softwaremill.sttp.tapir:tapir-json-circe_2.13", version.ref = "tapir" }
+tapir-files = { module = "com.softwaremill.sttp.tapir:tapir-files_2.13", version.ref = "tapir" }
+tapir-swagger-ui-bundle = { module = "com.softwaremill.sttp.tapir:tapir-swagger-ui-bundle_2.13", version.ref = "tapir" }
+h2 = { module = "com.h2database:h2", version.ref = "h2" }
+flyway-core = { module = "org.flywaydb:flyway-core", version.ref = "flyway" }
+hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
+slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
