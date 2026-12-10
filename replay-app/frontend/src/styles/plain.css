@@ -1,11 +1,16 @@
-/* The plain look of the page that the design has not reached yet: the page of one replay.
-   Every rule is under .plain, so that it cannot touch a page that has the designed look. */
+/* The plain look of what the design has not reached yet: the report of a replay that is done,
+   and the page for an address that the App does not have.
+   Every rule is under .plain, so that it cannot touch a part that has the designed look. */
 .plain {
+  line-height: 1.5;
+}
+
+/* A whole page in the plain look. */
+main.plain {
   box-sizing: border-box;
   max-width: 1280px;
   margin: 0 auto;
   padding: 8px 40px 64px;
-  line-height: 1.5;
 }
 
 .plain table {
@@ -22,28 +27,4 @@
 
 .plain .number {
   text-align: right;
-}
-
-.plain dl {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.25rem 1.5rem;
-}
-
-.plain dd {
-  margin: 0;
-}
-
-.plain progress {
-  width: 24rem;
-  max-width: 100%;
-}
-
-.plain .error,
-.plain .state.failed {
-  color: #b00020;
-}
-
-.plain .state.done {
-  color: #1b6e2d;
 }

@@ -1,4 +1,4 @@
-import type { Counts, Replay, ReplayState, Verdict } from './api.ts'
+import type { Counts, ReplayState, Verdict } from './api.ts'
 
 // The fixed words of the App. A page never makes up its own word for a state or a verdict.
 export const stateWords: Record<ReplayState, string> = {
@@ -40,14 +40,12 @@ export function count(value: number): string {
   return value.toLocaleString('en-US')
 }
 
+// The share of a part, like 98.54%. A share under 0.1% gets one more digit, like 0.039%,
+// so that a few runs among many still show.
 export function share(part: number, whole: number): string {
-  return whole > 0 ? `${((part * 100) / whole).toFixed(2)}%` : '0.00%'
-}
-
-// An instant of the API, like 2026-12-10T16:48:14Z, in the time zone of the reader.
-export function localTime(instant: string | null): string {
-  if (instant === null) return ''
-  return new Date(instant).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+  if (part <= 0 || whole <= 0) return '0%'
+  const percentage = (part * 100) / whole
+  return `${percentage < 0.1 ? percentage.toFixed(3) : percentage.toFixed(2)}%`
 }
 
 // A time of a time range, like 2026-12-01T00:00, as 1 Dec 2026, 00:00.
@@ -112,10 +110,6 @@ export function hourCount(hours: number): string {
   return hours === 1 ? '1 hour' : `${count(hours)} hours`
 }
 
-export function timeRange(replay: Replay): string {
-  return `${rangeTime(replay.from)} to ${rangeTime(replay.to)} ${replay.zone} (${hourCount(replay.hours)})`
-}
-
 // The two ends of a digest, like c41a…2e9b. The list of replays has room for no more.
 export function digestEnds(digest: string): string {
   const hex = digest.includes(':') ? digest.slice(digest.indexOf(':') + 1) : digest
@@ -138,11 +132,4 @@ export function initials(name: string): string {
 // How much of a whole is done, as a whole number from 0 to 100.
 export function percent(done: number, of: number): number {
   return of > 0 ? Math.min(100, Math.max(0, Math.round((done * 100) / of))) : 0
-}
-
-export function duration(from: string | null, to: string | null): string {
-  if (from === null || to === null) return ''
-  const seconds = Math.max(0, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 1000))
-  const minutes = Math.floor(seconds / 60)
-  return minutes > 0 ? `${minutes} min ${seconds % 60} s` : `${seconds} s`
 }

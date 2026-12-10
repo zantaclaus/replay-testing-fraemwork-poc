@@ -16,6 +16,7 @@ import replay.app.model.ReplayWindow
 import replay.app.model.VerdictCounts
 import replay.app.run.FrameworkFiles
 import replay.app.run.HourProgress
+import replay.app.run.ReplayQueue
 import replay.app.run.ReportSummary
 
 // Why the App cannot do what was asked. The HTTP layer turns each kind into a status code.
@@ -52,13 +53,22 @@ final case class ReplayRow(
     hoursSoFar: Option[HoursSoFar]
 )
 
-// Everything the page of one replay shows. `ahead` is set while the replay waits, `hoursSoFar` and `progress`
-// while it runs, and `report` once it is done.
+// Where a waiting replay stands. `position` 1 is the next replay to start. `busy` of the `workers` run a replay now.
+final case class QueuePlace(
+    position: Int,
+    workers: Int,
+    busy: Int
+)
+
+// Everything the page of one replay shows. `queue` is set while the replay waits, `hoursSoFar` and `progress`
+// while it runs, and `report` once it is done. `failedPartWay` is set once it has failed: whether it stopped
+// after the framework had started to replay an hour. Before that, no run was replayed.
 final case class ReplayStatus(
     replay: Replay,
     hoursSoFar: Option[HoursSoFar],
-    ahead: Option[Int],
+    queue: Option[QueuePlace],
     progress: Option[ReplayProgress],
+    failedPartWay: Option[Boolean],
     report: Option[ReportSummary]
 )
 
@@ -79,6 +89,9 @@ final class ReplayService(
 
   // The session of the framework that replays for a replay of the App. It is looked up once.
   private val sessions = new ConcurrentHashMap[String, String]()
+
+  // Whether a failed replay stopped part way. A failed replay does not change any more, so it is looked up once.
+  private val stoppedPartWay = new ConcurrentHashMap[String, java.lang.Boolean]()
 
   def images(): Vector[Image] = imageCatalog.list()
 
@@ -140,8 +153,9 @@ final class ReplayService(
       ReplayStatus(
         replay = replay,
         hoursSoFar = running.flatMap(hoursSoFar(replay, _)),
-        ahead = Some(replay).filter(_.state == ReplayState.Queued).map(repository.ahead),
+        queue = Some(replay).filter(_.state == ReplayState.Queued).map(place),
         progress = running,
+        failedPartWay = Some(replay).filter(_.state == ReplayState.Failed).map(partWay),
         report = Some(replay).filter(_.state == ReplayState.Done).flatMap(done =>
           frameworkFiles.report(config.reportRoot(done.id))
         )
@@ -158,6 +172,23 @@ final class ReplayService(
   private def find(id: String): Either[ServiceFailure, Replay] =
     Some(id).filter(ReplayService.IdPattern.matches(_)).flatMap(repository.find)
       .toRight(NotFound(s"There is no replay '$id'."))
+
+  // The first of the replays that wait has position 1, also while another replay still runs.
+  private def place(replay: Replay): QueuePlace = {
+    val ahead = repository.ahead(replay)
+    QueuePlace(position = ahead.waiting + 1, workers = ReplayQueue.Workers, busy = ahead.running)
+  }
+
+  // The pull step and the checks of the framework come before the first run. A replay that failed there has no
+  // session of the framework, or a session that started no hour.
+  private def partWay(replay: Replay): Boolean =
+    stoppedPartWay.computeIfAbsent(
+      replay.id,
+      _ =>
+        session(replay).exists(found =>
+          frameworkFiles.replayStarted(session = found, hourKeys = replay.window.hourKeys)
+        )
+    )
 
   // A replay that waits or has ended has no progress.
   private def runningProgress(replay: Replay): Option[ReplayProgress] =

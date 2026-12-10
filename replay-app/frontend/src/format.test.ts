@@ -6,6 +6,7 @@ import {
   initials,
   percent,
   rangeTime,
+  share,
   shortDigest,
   shortRange,
   shortTime,
@@ -16,6 +17,30 @@ describe('rangeTime', () => {
   it('shows a time of a time range with its year, as it is', () => {
     expect(rangeTime('2026-12-01T00:00')).toBe('1 Dec 2026, 00:00')
     expect(rangeTime('2026-09-30T23:00')).toBe('30 Sep 2026, 23:00')
+  })
+})
+
+describe('share', () => {
+  it('shows a share with two digits after the point', () => {
+    expect(share(70281, 71320)).toBe('98.54%')
+    expect(share(778, 71320)).toBe('1.09%')
+    expect(share(233, 71320)).toBe('0.33%')
+    expect(share(5, 5)).toBe('100.00%')
+  })
+
+  it('gives a share under 0.1% one more digit, so that a few runs still show', () => {
+    expect(share(28, 71320)).toBe('0.039%')
+    expect(share(1, 1000)).toBe('0.10%')
+    expect(share(1, 2000)).toBe('0.050%')
+  })
+
+  it('is plain 0% for no runs', () => {
+    expect(share(0, 71320)).toBe('0%')
+    expect(share(0, 0)).toBe('0%')
+  })
+
+  it('takes a share that is a part of 1 already', () => {
+    expect(share(0.052, 1)).toBe('5.20%')
   })
 })
 

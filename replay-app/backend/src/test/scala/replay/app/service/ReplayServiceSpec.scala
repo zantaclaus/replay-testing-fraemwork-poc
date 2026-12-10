@@ -150,20 +150,82 @@ class ReplayServiceSpec extends AnyWordSpec with Matchers {
       fixture.service.status("../../etc") shouldBe Left(ServiceFailure.NotFound("There is no replay '../../etc'."))
     }
 
-    "tell a waiting replay how many replays run before it" in withFixture { fixture =>
+    "tell a waiting replay its place in the queue, and how many workers are busy" in withFixture { fixture =>
       val running = TestData.replay(id = "aaaaaaaaaaaa", createdAt = now.minusSeconds(30))
       val waiting = TestData.replay(id = "bbbbbbbbbbbb", createdAt = now.minusSeconds(20))
       val last = TestData.replay(id = "cccccccccccc", createdAt = now.minusSeconds(10))
       Vector(running, waiting, last).foreach(fixture.repository.insert)
-      fixture.repository.markPulling(id = running.id, at = now, hoursPresent = 0)
 
+      // Nothing runs yet: the oldest replay is the next one, and the one worker of the App is free.
+      fixture.service.status(running.id).map(_.queue) shouldBe
+        Right(Some(QueuePlace(position = 1, workers = 1, busy = 0)))
+      fixture.service.status(last.id).map(_.queue) shouldBe
+        Right(Some(QueuePlace(position = 3, workers = 1, busy = 0)))
+
+      fixture.repository.markPulling(id = running.id, at = now, hoursPresent = 0)
       val status = fixture.service.status(last.id).fold(failure => fail(failure.message), identity)
 
-      // One replay runs, and one that was asked earlier waits.
-      status.ahead shouldBe Some(2)
+      // One replay runs, and one that was asked earlier waits: this one is the second of the queue.
+      status.queue shouldBe Some(QueuePlace(position = 2, workers = 1, busy = 1))
       status.hoursSoFar shouldBe None
       status.progress shouldBe None
+      status.failedPartWay shouldBe None
       status.report shouldBe None
+      // The first of the queue has position 1 while the worker is still busy.
+      fixture.service.status(waiting.id).map(_.queue) shouldBe
+        Right(Some(QueuePlace(position = 1, workers = 1, busy = 1)))
+      // A replay that runs has no place in the queue.
+      fixture.service.status(running.id).map(_.queue) shouldBe Right(None)
+    }
+
+    "say that a replay which failed before the framework started an hour did not stop part way" in withFixture {
+      fixture =>
+        val inPull = fixture.start()
+        fixture.repository.markPulling(id = inPull.id, at = now, hoursPresent = 0)
+        fixture.repository.markFailed(id = inPull.id, failure = "The pull step stopped: no warehouse", at = now)
+        // The checks of the framework refused this one: it has a session, and the session started no hour.
+        val inChecks = fixture.start()
+        fixture.repository.markPulling(id = inChecks.id, at = now, hoursPresent = 3)
+        fixture.repository.markReplaying(inChecks.id)
+        TestData.write(
+          fixture.config.dataRoot.resolve("sessions/20261210-164814-2a25/session.json"),
+          s"""{"options": {"reportRoot": "${fixture.config.reportRoot(inChecks.id)}"}}"""
+        )
+        fixture.repository.markFailed(id = inChecks.id, failure = "The replay step stopped: a check", at = now)
+
+        val status = fixture.service.status(inPull.id).fold(failure => fail(failure.message), identity)
+        status.failedPartWay shouldBe Some(false)
+        status.queue shouldBe None
+        status.progress shouldBe None
+        fixture.service.status(inChecks.id).map(_.failedPartWay) shouldBe Right(Some(false))
+    }
+
+    "say that a replay which failed after the framework started an hour stopped part way" in withFixture { fixture =>
+      val replay = fixture.start()
+      fixture.repository.markPulling(id = replay.id, at = now, hoursPresent = 3)
+      fixture.repository.markReplaying(replay.id)
+      val session = fixture.config.dataRoot.resolve("sessions/20261210-164814-2a25")
+      TestData.write(
+        session.resolve("session.json"),
+        s"""{"options": {"reportRoot": "${fixture.config.reportRoot(replay.id)}"}}"""
+      )
+      TestData.write(session.resolve("units/2026120100/replay-progress.json"), """{"runsDone": 0}""")
+      // While the replay runs, the question is not asked.
+      fixture.service.status(replay.id).map(_.failedPartWay) shouldBe Right(None)
+      fixture.repository.markFailed(
+        id = replay.id,
+        failure = "The App stopped while this replay was running.",
+        at = now
+      )
+
+      fixture.service.status(replay.id).map(_.failedPartWay) shouldBe Right(Some(true))
+    }
+
+    "not ask the question for a replay that is done" in withFixture { fixture =>
+      val replay = fixture.start()
+      fixture.repository.markDone(id = replay.id, totals = VerdictCounts.empty, at = now)
+
+      fixture.service.status(replay.id).map(_.failedPartWay) shouldBe Right(None)
     }
 
     "count the hours that are in the store while a replay pulls" in withFixture { fixture =>

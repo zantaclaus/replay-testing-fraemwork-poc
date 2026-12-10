@@ -92,6 +92,43 @@ class FrameworkFilesSpec extends AnyWordSpec with Matchers {
     }
   }
 
+  "FrameworkFiles.replayStarted" should {
+    val hourKeys = Vector("2026120100", "2026120101", "2026120102")
+
+    "say no for a session that started no hour" in TestData.withFolder { dataRoot =>
+      val session = dataRoot.resolve("sessions").resolve("20261210-164814-2a25")
+      TestData.write(session.resolve("session.json"), """{"options": {}}""")
+      // The log of the pull step of an hour is no sign of a replay.
+      TestData.write(session.resolve("units").resolve("2026120100").resolve("sync.log"), "pulled")
+      val files = new FrameworkFiles(dataRoot)
+
+      files.replayStarted(session = "20261210-164814-2a25", hourKeys = hourKeys) shouldBe false
+      files.replayStarted(session = "20261210-170105-97a2", hourKeys = hourKeys) shouldBe false
+    }
+
+    "say yes once a worker has written its progress, even with no run replayed yet" in TestData.withFolder {
+      dataRoot =>
+        val units = dataRoot.resolve("sessions").resolve("20261210-164814-2a25").resolve("units")
+        TestData.write(
+          units.resolve("2026120101").resolve("replay-progress.json"),
+          """{"step": "replay", "hour": "2026120101", "pid": 1699, "at": 1796921296632, "phase": "starting",
+            |"runsTotal": 569, "runsDone": 0, "bytesDone": 0, "rows": 0, "bytes": 0}""".stripMargin
+        )
+
+        new FrameworkFiles(dataRoot).replayStarted(session = "20261210-164814-2a25", hourKeys = hourKeys) shouldBe true
+    }
+
+    "say yes once an hour has ended" in TestData.withFolder { dataRoot =>
+      val units = dataRoot.resolve("sessions").resolve("20261210-164814-2a25").resolve("units")
+      TestData.write(units.resolve("2026120102").resolve("unit.json"), """{"runs": 600, "verdicts": {"match": 600}}""")
+      val files = new FrameworkFiles(dataRoot)
+
+      files.replayStarted(session = "20261210-164814-2a25", hourKeys = hourKeys) shouldBe true
+      // Only the hours that are asked for count.
+      files.replayStarted(session = "20261210-164814-2a25", hourKeys = Vector("2026120100")) shouldBe false
+    }
+  }
+
   "FrameworkFiles.report" should {
     "read the totals, the groups and the coverage of a report" in TestData.withFolder { home =>
       val reportRoot = home.resolve("report")

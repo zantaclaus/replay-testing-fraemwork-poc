@@ -75,11 +75,21 @@ export type Report = {
   page: string
 }
 
-// `ahead` is set while the replay waits, `progress` while it runs, and `report` once it is done.
+// Where a waiting replay stands. `position` 1 is the next replay to start. `busy` of the `workers` run a replay now.
+export type QueuePlace = {
+  position: number
+  workers: number
+  busy: number
+}
+
+// `queue` is set while the replay waits, `progress` while it runs, and `report` once it is done.
+// `failedPartWay` is set once it has failed: false when it stopped before the first run,
+// true when it stopped after the replay of an hour had started.
 export type ReplayStatus = {
   replay: Replay
-  ahead: number | null
+  queue: QueuePlace | null
   progress: Progress | null
+  failedPartWay: boolean | null
   report: Report | null
 }
 

@@ -131,12 +131,21 @@ final case class ReportView(
     page: String
 )
 
-// What the page of one replay asks for every few seconds. `ahead` is set while the replay waits,
-// `progress` while it runs, and `report` once it is done.
+// Where a waiting replay stands. `position` 1 is the next replay to start. `busy` of the `workers` run a replay now.
+final case class QueueView(
+    position: Int,
+    workers: Int,
+    busy: Int
+)
+
+// What the page of one replay asks for every few seconds. `queue` is set while the replay waits,
+// `progress` while it runs, and `report` once it is done. `failedPartWay` is set once it has failed:
+// false when it stopped before the first run, true when it stopped after the replay of an hour had started.
 final case class ReplayStatusView(
     replay: ReplayView,
-    ahead: Option[Int],
+    queue: Option[QueueView],
     progress: Option[ProgressView],
+    failedPartWay: Option[Boolean],
     report: Option[ReportView]
 )
 
@@ -151,6 +160,7 @@ object Views {
   implicit val countsCodec: Codec[CountsView] = deriveCodec
   implicit val hoursSoFarCodec: Codec[HoursSoFarView] = deriveCodec
   implicit val replayCodec: Codec[ReplayView] = deriveCodec
+  implicit val queueCodec: Codec[QueueView] = deriveCodec
   implicit val progressCodec: Codec[ProgressView] = deriveCodec
   implicit val groupCodec: Codec[GroupView] = deriveCodec
   implicit val coverageCodec: Codec[CoverageView] = deriveCodec
@@ -203,8 +213,10 @@ object Views {
   def status(status: ReplayStatus, zone: ZoneId): ReplayStatusView =
     ReplayStatusView(
       replay = replay(replay = status.replay, hoursSoFar = status.hoursSoFar, zone = zone),
-      ahead = status.ahead,
+      queue =
+        status.queue.map(place => QueueView(position = place.position, workers = place.workers, busy = place.busy)),
       progress = status.progress.map(progress),
+      failedPartWay = status.failedPartWay,
       report = status.report.map { report =>
         ReportView(
           groups = report.groups.map(group),

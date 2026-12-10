@@ -1,8 +1,9 @@
-import type { Handlers, Image, Replay, ReplayStatus, Settings } from '../api.ts'
+import type { Handlers, Image, Progress, Replay, ReplayStatus, Settings } from '../api.ts'
 
 // The sample data of the design, as the App's API would give it. All of it is made up.
 // The replays are the seven rows of the frame "Replays" (Main.dc.html of the design files).
 // The images are the five rows of the frame "New replay" (NewReplay.dc.html).
+// The numbers of a replay that waits or runs are the ones of the frame "Replay" (ReplayPage.dc.html).
 
 export const sampleSettings: Settings = {
   zone: 'UTC',
@@ -173,12 +174,50 @@ export const sampleReplays: Replay[] = [
   },
 ]
 
-// What the App answers for one replay of the list. The page New replay reads only the replay itself from it.
+const noCounts = { runs: 0, match: 0, expected: 0, mismatch: 0, couldnt: 0 }
+
+// The frame "Replay, Pulling data": 9 of the 20 missing hours are pulled, and 28 of the 48 hours were there before.
+const samplePulling: Progress = {
+  hoursTotal: 48,
+  hoursPulled: 37,
+  hoursReplayed: 0,
+  runsToReplay: null,
+  runsReplayed: 0,
+  soFar: noCounts,
+}
+
+// The frame "Replay, Replaying": 14 of 24 hours and 71,320 of 120,000 runs are done.
+const sampleReplaying: Progress = {
+  hoursTotal: 24,
+  hoursPulled: 24,
+  hoursReplayed: 14,
+  runsToReplay: 120000,
+  runsReplayed: 71320,
+  soFar: { runs: 71320, match: 70281, expected: 778, mismatch: 233, couldnt: 28 },
+}
+
+// What the App answers for one replay of the list, with what the frame "Replay" shows in the state of that replay.
 export function sampleStatus(id: string): ReplayStatus {
   const replay = sampleReplays.find((sample) => sample.id === id)
   if (replay === undefined) throw new Error(`the sample data has no replay ${id}`)
-  return { replay, ahead: null, progress: null, report: null }
+  return {
+    replay,
+    // The frame "Replay, Queued" is the second in line, and all four workers of the frame are busy.
+    queue: replay.state === 'queued' ? { position: 2, workers: 4, busy: 4 } : null,
+    progress: replay.state === 'pulling' ? samplePulling : replay.state === 'replaying' ? sampleReplaying : null,
+    // The failed replay of the frames stopped at a check, before its first run.
+    failedPartWay: replay.state === 'failed' ? false : null,
+    report: null,
+  }
 }
+
+// The replays that the frames "Replay, Queued", "Pulling data", "Replaying" and "Failed" show.
+export const sampleStateIds = {
+  queued: '20261210-094500-b7d4',
+  pulling: '20261210-091200-5e0a',
+  replaying: '20261210-084000-c2f9',
+  failed: '20261209-161000-9d3b',
+} as const
 
 // The replay that the frame "New replay, from Replay again" starts from.
 export const sampleAgainId = '20261202-091500-3fa2'

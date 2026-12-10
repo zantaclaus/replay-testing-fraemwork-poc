@@ -31,6 +31,7 @@
   /* The state Failed */
   --failed-fill: #fff1f2;
   --failed-text: #be123c;
+  --failed-reason: #9f1239; /* the reason of a failed replay, on --failed-fill */
 
   /* Verdicts: icon and bar, text, icon circle. Every verdict also has an icon, so colour is never the only sign. */
   --match: #0d9488;

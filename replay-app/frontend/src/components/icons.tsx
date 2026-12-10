@@ -130,8 +130,28 @@ export function InfoIcon({ size, className }: { size: number; className?: string
   )
 }
 
-// "!" in a circle: the sign of the state Failed.
-export function FailedIcon({ size }: { size: number }) {
+// An arrow head to the right: the next step.
+export function NextIcon({ size, className }: { size: number; className?: string }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M6 3.5L10.5 8 6 12.5" />
+    </svg>
+  )
+}
+
+// A clock: the replay waits.
+export function ClockIcon({ size }: { size: number }) {
   return (
     <svg
       width={size}
@@ -139,7 +159,47 @@ export function FailedIcon({ size }: { size: number }) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <circle cx="8" cy="8" r="6.2" />
+      <path d="M8 4.6V8l2.3 1.5" />
+    </svg>
+  )
+}
+
+// Two links of a chain: the address of the page.
+export function LinkIcon({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M6.8 9.2a3 3 0 0 0 4.3 0l2-2a3 3 0 0 0-4.3-4.3l-.8.8" />
+      <path d="M9.2 6.8a3 3 0 0 0-4.3 0l-2 2a3 3 0 0 0 4.3 4.3l.8-.8" />
+    </svg>
+  )
+}
+
+// "!" in a circle: the sign of the state Failed. The line is a little thinner where the sign is drawn large.
+export function FailedIcon({ size, strokeWidth = 2 }: { size: number; strokeWidth?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       aria-hidden
     >

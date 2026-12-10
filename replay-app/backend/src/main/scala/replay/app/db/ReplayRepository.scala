@@ -11,6 +11,12 @@ import replay.app.model.ReplayWindow
 import replay.app.model.VerdictCounts
 import scala.util.Using
 
+// The replays that will run before one that waits: those that run now, and those that wait and were asked earlier.
+final case class Ahead(
+    running: Int,
+    waiting: Int
+)
+
 // The table of replays. Every method is one statement.
 final class ReplayRepository(database: Database) {
 
@@ -57,13 +63,13 @@ final class ReplayRepository(database: Database) {
       ReplayState.Queued.name
     )
 
-  // How many replays will run before this one: those that run now, and those that wait and were asked earlier.
-  def ahead(replay: Replay): Int =
+  // How many replays will run before this one. Both counts come from one statement, so they fit each other.
+  def ahead(replay: Replay): Ahead =
     database.withConnection { connection =>
       Using.resource(
         connection.prepareStatement(
-          "select count(*) from replays where state in (?, ?) or (state = ? and (created_at_ms < ? or " +
-            "(created_at_ms = ? and id < ?)))"
+          "select state, count(*) from replays where state in (?, ?) or (state = ? and (created_at_ms < ? or " +
+            "(created_at_ms = ? and id < ?))) group by state"
         )
       ) { statement =>
         bind(
@@ -78,8 +84,12 @@ final class ReplayRepository(database: Database) {
           )
         )
         Using.resource(statement.executeQuery()) { rows =>
-          rows.next()
-          rows.getInt(1)
+          val counts =
+            Iterator.continually(rows).takeWhile(_.next()).map(row => row.getString(1) -> row.getInt(2)).toMap
+          Ahead(
+            running = counts.getOrElse(ReplayState.Pulling.name, 0) + counts.getOrElse(ReplayState.Replaying.name, 0),
+            waiting = counts.getOrElse(ReplayState.Queued.name, 0)
+          )
         }
       }
     }

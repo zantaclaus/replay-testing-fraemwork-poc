@@ -104,6 +104,14 @@ final class FrameworkFiles(dataRoot: Path) {
       }
     }
 
+  // Whether a session started to replay one of these hours. A worker writes its progress file from its first
+  // moment, and an hour that ended has its summary. Before the first worker, the session has neither.
+  def replayStarted(session: String, hourKeys: Vector[String]): Boolean =
+    hourKeys.exists { key =>
+      val unit = dataRoot.resolve("sessions").resolve(session).resolve("units").resolve(key)
+      Files.isRegularFile(unit.resolve("unit.json")) || Files.isRegularFile(unit.resolve("replay-progress.json"))
+    }
+
   def report(reportRoot: Path): Option[ReportSummary] =
     reportFolder(reportRoot).flatMap(folder => read[Report](folder.resolve("report.json"))).map { report =>
       ReportSummary(

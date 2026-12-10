@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import { Outlet, Route, Routes } from 'react-router'
 import AppTopBar from './components/AppTopBar.tsx'
 import NewReplayPage from './pages/NewReplayPage.tsx'
@@ -15,11 +14,6 @@ function Shell({ active }: { active: 'replays' | 'none' }) {
   )
 }
 
-// A page that does not have the designed look yet. Its plain styles are in styles/plain.css.
-function Plain({ children }: { children: ReactNode }) {
-  return <main className="plain">{children}</main>
-}
-
 // The three pages of the App. The page of one replay has the replay id in its address.
 export default function App() {
   return (
@@ -27,22 +21,16 @@ export default function App() {
       <Route element={<Shell active="replays" />}>
         <Route path="/" element={<ReplaysPage />} />
         <Route path="/new" element={<NewReplayPage />} />
-        <Route
-          path="/replays/:id"
-          element={
-            <Plain>
-              <ReplayPage />
-            </Plain>
-          }
-        />
+        <Route path="/replays/:id" element={<ReplayPage />} />
       </Route>
       <Route element={<Shell active="none" />}>
+        {/* The design has no page for this. Its plain styles are in styles/plain.css. */}
         <Route
           path="*"
           element={
-            <Plain>
+            <main className="plain">
               <p>There is no page at this address.</p>
-            </Plain>
+            </main>
           }
         />
       </Route>

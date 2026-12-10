@@ -133,8 +133,12 @@ class HttpServerSpec extends AnyWordSpec with Matchers {
       listed.get[Option[Json]]("hoursSoFar") shouldBe Right(None)
       val status = json(server.get(s"/api/replays/$id")).hcursor
       status.downField("replay").get[String]("id") shouldBe Right(id)
-      status.get[Option[Int]]("ahead") shouldBe Right(Some(0))
+      // The replay is the next one, and the one worker of the App is free. Nothing runs in this spec.
+      status.downField("queue").get[Int]("position") shouldBe Right(1)
+      status.downField("queue").get[Int]("workers") shouldBe Right(1)
+      status.downField("queue").get[Int]("busy") shouldBe Right(0)
       status.get[Option[Json]]("progress") shouldBe Right(None)
+      status.get[Option[Boolean]]("failedPartWay") shouldBe Right(None)
     }
 
     "answer every refusal as JSON with a message" in withServer { server =>
