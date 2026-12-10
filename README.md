@@ -6,6 +6,8 @@ This repository holds the framework, its design, and a mock environment that nee
 
 **This branch holds the framework alone.** It builds and runs its own specs, which replay a small test agent, but it needs a real agent before it can replay anything of yours. The branch `feature/sample-agent-adapter` adds a sample agent: it shows what an agent team writes to plug an agent in, and it is the end-to-end example that the documents use.
 
+The folder `replay-app/` holds a demo of the Replay App: a web page with a button that starts a replay, a page for each replay, and the report. See [replay-app/README.md](replay-app/README.md). The demo is not part of the framework, and the numbers under "Status" count the framework alone. The demo adds 78 specs of its own to `./gradlew build`.
+
 ## Documents
 
 | Document | Read it for |
@@ -136,6 +138,7 @@ Then add `-Preplay.source=jdbc -Preplay.warehouse.url=jdbc:mysql://<host>:<port>
 ```
 engine-standin/                  stand-ins for the engine types (replay.engine)
 replay-framework/                the framework (see docs/4-code-design.md, section 4.3, for the packages)
+replay-app/                      a demo of the Replay App: a server and its pages (see replay-app/README.md)
 gradle/replay-tasks.gradle.kts   the seven replay commands, for an agent module to apply
 docs/                            the requirements and the design
 ```
