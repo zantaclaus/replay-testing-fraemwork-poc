@@ -4,7 +4,7 @@ A small web app that starts a replay with a button, follows it on a page of its 
 
 It is a demo of the user journey in the design "Replay user journey". The replay is real: the framework of this repository runs it. The image registry, the warehouse and the login are stand-ins or left out, so the demo runs on one laptop and holds made-up data only.
 
-The pages are plain on purpose. They get their look when the page design is settled.
+The pages get the look of the design "Replay App" step by step. The top bar and the list of replays have it now. The page New replay and the page of one replay are still plain. See [The look of the pages](#the-look-of-the-pages).
 
 ## Start it
 
@@ -20,13 +20,13 @@ The first start takes a few minutes, because Gradle and npm download what they n
 
 ## Try it
 
-1. Open **New replay**. The image `demo/task-service:demo-1` is picked already. It holds one task handler, `fixture`.
+1. The first page is **Replays**: the list of all replays. It is empty at first. Press **New replay**. The image `demo/task-service:demo-1` is picked already. It holds one task handler, `fixture`.
 2. Keep the time range. It is the day before today, 24 hours. Press **Start replay**.
 3. The page of the replay opens. Its address has the replay id: `/replays/<replay id>`. You can close the page and open the address again later. The replay goes on.
 4. The page shows the state: **Queued**, **Pulling data**, **Replaying**, then **Done** or **Failed**. It updates by itself. A day takes about a minute.
 5. When the replay is done, the page shows the report: the count of each verdict, the groups of runs that are not a Match, and a link to the full report.
 6. Start a second replay while the first one runs. It waits in the queue, and the page says how many replays run before it.
-7. Open **Replays** for the list, the newest first.
+7. Go back to **Replays**. The list shows the newest replay first. A replay that runs shows its hours so far, like 14/24 h. A replay that is done shows the count of each verdict. The list updates by itself.
 
 The made-up runs hold about 5% Mismatch and 5% Couldn't replay on purpose, so the report has something to show.
 
@@ -39,7 +39,7 @@ The made-up runs hold about 5% Mismatch and 5% Couldn't replay on purpose, so th
 | The image | One image, built from the small test agent of the framework's specs | An image that the CI of MPBE pushed |
 | The recorded runs | Made up by the stand-in warehouse of the framework | The warehouse |
 | The App's database | H2, in one file | Not decided yet |
-| The login | None. The App listens on this machine only (`127.0.0.1`) | Not decided yet |
+| The login | None. A setting names the user (`user.name`), and the App listens on this machine only (`127.0.0.1`) | Not decided yet |
 
 Not in the demo:
 
@@ -47,7 +47,6 @@ Not in the demo:
 - A login.
 - A replay that runs without network and without logins. The demo only keeps the login of its own database away from the replayed code.
 - "Replay again", stopping a replay, and deleting old replays.
-- Tests for the pages.
 
 ## How a replay runs
 
@@ -57,7 +56,7 @@ Not in the demo:
    - `replay.cli.ReplaySyncMain` pulls the hours that are missing. The state is `pulling`.
    - `replay.cli.ReplayMain` replays every hour and writes the report. The state is `replaying`.
 4. These JVMs get the jars of the framework and the jars of the picked image. Code of an image never runs inside the App.
-5. The page asks `GET /api/replays/{id}` every 2 seconds. The App answers from its database and from the files that the framework writes. It reads counts and hour keys only.
+5. While a replay waits or runs, its page asks `GET /api/replays/{id}` every 2 seconds, and the list asks `GET /api/replays` every 5 seconds. The App answers from its database and from the files that the framework writes. It reads counts and hour keys only.
 6. When the App stops, the replay that runs is stopped too. After the next start it is `failed` with a reason, and the replays that waited run.
 
 ## Where the data goes
@@ -73,7 +72,7 @@ Everything the App writes is in one folder, `~/replay-app-data`:
 ```
 
 - **The folder must be outside any repository.** The App does not start when it is inside a git work tree.
-- **The database holds no recorded run.** It holds what was asked, the state, the times and the count of each verdict.
+- **The database holds no recorded run.** It holds what was asked, who asked, the state, the times and the count of each verdict.
 - **To start from zero,** stop the App and delete the folder.
 
 ## Settings
@@ -88,7 +87,10 @@ Every setting is `-PreplayApp.<name>=<value>`:
 |---|---|---|
 | `port` | `8080` | The port of the App |
 | `home` | `~/replay-app-data` | The folder for everything the App writes |
+| `user.name` | `Demo User` | The name of the user. The demo has no login, so this name stands in for the logged-in user. The pages show it at the top right, and every replay keeps the name of the user who started it |
 | `replay.options.mock.runsPerHour` | `400` | How many runs the stand-in warehouse makes up for one hour |
+
+Put a value with a space in quotes, together with its name: `"-PreplayApp.user.name=Alex Tan"`.
 
 All settings are in [reference.conf](backend/src/main/resources/reference.conf).
 
@@ -103,10 +105,10 @@ The page http://localhost:8080/docs shows every endpoint and lets you call it.
 | `GET /api/images` | The images, the newest first |
 | `GET /api/handlers?image=<repository:tag>` | The task handlers of an image: the adapters that the App finds in it |
 | `POST /api/replays` | Start a replay. The answer has the replay id |
-| `GET /api/replays` | The replays, the newest first |
+| `GET /api/replays` | The newest 200 replays, the newest first. A replay that runs has its hours so far |
 | `GET /api/replays/{id}` | One replay: its state, and its place in the queue, its progress or its report |
 | `GET /api/replays/{id}/report.html` | The full report, as the framework wrote it |
-| `GET /api/settings` | What the pages must know: the zone and the longest time range |
+| `GET /api/settings` | What the pages must know: the zone, the longest time range and the name of the user |
 
 Every error is JSON with one field, `message`.
 
@@ -125,8 +127,31 @@ replay-app/
       service/             what a user can do
       http/                the endpoints and the server
   frontend/                the pages (TypeScript, React)
+    src/
+      components/          one file for each component of the design, under the same name
+      pages/               the three pages
+      styles/              the colours and fonts of the design, and the plain look of the pages that wait for theirs
+      test/                the sample data of the design, and what the specs share
+      api.ts               the calls to the App, and the shapes of its JSON
+      format.ts            the fixed words, and how a time or a number is written
   adapter-lister/          a small program that prints the adapters of an image. It runs in a JVM of its own
 ```
+
+## The look of the pages
+
+The look comes from the design "Replay App": its handoff document and its frames. The pages follow three rules:
+
+- **One component for each name of the design.** A component of the design carries its name in a `data-component` attribute. The component in `frontend/src/components/` has the same name and sets the same attribute.
+- **One place for a colour.** The fixed values of the design are in `frontend/src/styles/base.css`. A component takes its colours from there.
+- **The fonts come with the App.** Inter and JetBrains Mono are built into the pages. A page calls no other server.
+
+| Screen of the design | In the App |
+|---|---|
+| The top bar | Built |
+| Replays, also when there is no replay yet | Built |
+| New replay, and New replay from Replay again | Plain |
+| One replay: Queued, Pulling data, Replaying, Failed | Plain |
+| The report in six tabs | Plain: the counts, the groups and a link to the report of the framework |
 
 ## Work on the pages
 
@@ -146,7 +171,7 @@ npm run dev
 
 Open http://localhost:5173. A change in a page shows at once. The calls to `/api` go on to the App on port 8080.
 
-`npm run build` checks the types and builds the pages. `npm run lint` checks the code.
+`npm run build` checks the types and builds the pages. `npm run lint` checks the code. `npm test` runs the specs of the pages.
 
 ## Tests
 
@@ -154,7 +179,13 @@ Open http://localhost:5173. A change in a page shows at once. The calls to `/api
 ./gradlew :replay-app-backend:test
 ```
 
-The backend has 78 specs. One of them starts the whole App, starts a replay of 2 made-up hours over HTTP and reads the report. The specs need no Node, and they run with `./gradlew build` too.
+The backend has 88 specs. One of them starts the whole App, starts a replay of 2 made-up hours over HTTP and reads the report. The specs need no Node, and they run with `./gradlew build` too.
+
+```bash
+./gradlew :replay-app-backend:frontendTest
+```
+
+The pages have 29 specs. They show a page with the sample data of the design and check what is on it. They need Node but no running App. They are not a part of `./gradlew build`, so that a build needs no Node.
 
 ## What the demo is built with
 
@@ -165,6 +196,9 @@ The backend has 78 specs. One of them starts the whole App, starts a replay of 2
 | Settings | Typesafe Config | The same as in the framework |
 | Logging | SLF4J | Netty, HikariCP and Flyway log through it |
 | Pages | React, React Router, TanStack Query, Vite, TypeScript | TanStack Query asks the App again every few seconds. That is the whole live update |
+| Look of the pages | Plain CSS, one file for each component (CSS modules) | The design gives fixed values. No CSS framework and no chart library is needed for them |
+| Fonts | Inter and JetBrains Mono, from the Fontsource packages. Both have the SIL Open Font License | The fonts of the design, served by the App itself |
+| Specs of the pages | Vitest, Testing Library, jsdom | A page is shown without a browser and without a running App |
 
 The framework uses none of the new libraries. They are in `gradle/libs.versions.toml` under a comment.
 
