@@ -1,0 +1,183 @@
+# Replay App demo
+
+A small web app that starts a replay with a button, follows it on a page of its own, and shows the report.
+
+It is a demo of the user journey in the design "Replay user journey". The replay is real: the framework of this repository runs it. The image registry, the warehouse and the login are stand-ins or left out, so the demo runs on one laptop and holds made-up data only.
+
+The pages are plain on purpose. They get their look when the page design is settled.
+
+## Start it
+
+You need JDK 21, and Node 22.22 or newer with npm.
+
+```bash
+./gradlew :replay-app-backend:run
+```
+
+Then open http://localhost:8080. Stop the App with Ctrl+C.
+
+The first start takes a few minutes, because Gradle and npm download what they need. The command builds the framework, the demo image and the pages, and then it starts the server.
+
+## Try it
+
+1. Open **New replay**. The image `demo/task-service:demo-1` is picked already. It holds one task handler, `fixture`.
+2. Keep the time range. It is the day before today, 24 hours. Press **Start replay**.
+3. The page of the replay opens. Its address has the replay id: `/replays/<replay id>`. You can close the page and open the address again later. The replay goes on.
+4. The page shows the state: **Queued**, **Pulling data**, **Replaying**, then **Done** or **Failed**. It updates by itself. A day takes about a minute.
+5. When the replay is done, the page shows the report: the count of each verdict, the groups of runs that are not a Match, and a link to the full report.
+6. Start a second replay while the first one runs. It waits in the queue, and the page says how many replays run before it.
+7. Open **Replays** for the list, the newest first.
+
+The made-up runs hold about 5% Mismatch and 5% Couldn't replay on purpose, so the report has something to show.
+
+## What is real, and what is a stand-in
+
+| Part | In this demo | In the real App |
+|---|---|---|
+| The replay | Real. The framework of this repository, in JVMs of its own | The same |
+| The image registry | A folder, `backend/build/demo-images/`. Every folder in it with an `image.json` is one image | Harbor |
+| The image | One image, built from the small test agent of the framework's specs | An image that the CI of MPBE pushed |
+| The recorded runs | Made up by the stand-in warehouse of the framework | The warehouse |
+| The App's database | H2, in one file | Not decided yet |
+| The login | None. The App listens on this machine only (`127.0.0.1`) | Not decided yet |
+
+Not in the demo:
+
+- Harbor, and pulling an image from it.
+- A login.
+- A replay that runs without network and without logins. The demo only keeps the login of its own database away from the replayed code.
+- "Replay again", stopping a replay, and deleting old replays.
+- Tests for the pages.
+
+## How a replay runs
+
+1. **Start replay** saves the replay in the database with the state `queued`, and puts it into the queue.
+2. The queue runs one replay at a time. The others wait in the order they were asked.
+3. The App starts the framework two times, each time in a new JVM:
+   - `replay.cli.ReplaySyncMain` pulls the hours that are missing. The state is `pulling`.
+   - `replay.cli.ReplayMain` replays every hour and writes the report. The state is `replaying`.
+4. These JVMs get the jars of the framework and the jars of the picked image. Code of an image never runs inside the App.
+5. The page asks `GET /api/replays/{id}` every 2 seconds. The App answers from its database and from the files that the framework writes. It reads counts and hour keys only.
+6. When the App stops, the replay that runs is stopped too. After the next start it is `failed` with a reason, and the replays that waited run.
+
+## Where the data goes
+
+Everything the App writes is in one folder, `~/replay-app-data`:
+
+```
+~/replay-app-data/
+  db/                              the App's database
+  data/                            the data root of the framework: the pulled runs and the sessions
+  replays/<replay id>/             pull.log and replay.log
+  replays/<replay id>/report/      the report that the framework wrote
+```
+
+- **The folder must be outside any repository.** The App does not start when it is inside a git work tree.
+- **The database holds no recorded run.** It holds what was asked, the state, the times and the count of each verdict.
+- **To start from zero,** stop the App and delete the folder.
+
+## Settings
+
+Every setting is `-PreplayApp.<name>=<value>`:
+
+```bash
+./gradlew :replay-app-backend:run -PreplayApp.port=9090 -PreplayApp.home=/some/folder
+```
+
+| Setting | Default | What it is |
+|---|---|---|
+| `port` | `8080` | The port of the App |
+| `home` | `~/replay-app-data` | The folder for everything the App writes |
+| `replay.options.mock.runsPerHour` | `400` | How many runs the stand-in warehouse makes up for one hour |
+
+All settings are in [reference.conf](backend/src/main/resources/reference.conf).
+
+The login of the database comes from the environment only: `REPLAY_APP_DB_USER` and `REPLAY_APP_DB_PASSWORD`. Without them, the demo opens its local database file with the default login of H2.
+
+## The API
+
+The page http://localhost:8080/docs shows every endpoint and lets you call it.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/images` | The images, the newest first |
+| `GET /api/handlers?image=<repository:tag>` | The task handlers of an image: the adapters that the App finds in it |
+| `POST /api/replays` | Start a replay. The answer has the replay id |
+| `GET /api/replays` | The replays, the newest first |
+| `GET /api/replays/{id}` | One replay: its state, and its place in the queue, its progress or its report |
+| `GET /api/replays/{id}/report.html` | The full report, as the framework wrote it |
+| `GET /api/settings` | What the pages must know: the zone and the longest time range |
+
+Every error is JSON with one field, `message`.
+
+## Layout
+
+```
+replay-app/
+  backend/                 the server (Scala)
+    demo-image/            the name of the demo image
+    src/main/scala/replay/app/
+      config/              the settings
+      model/               a replay, its state, its time range
+      db/                  the database and the table of replays
+      image/               the stand-in registry, and the task handlers of an image
+      run/                 the queue, the replay JVMs, the files of the framework
+      service/             what a user can do
+      http/                the endpoints and the server
+  frontend/                the pages (TypeScript, React)
+  adapter-lister/          a small program that prints the adapters of an image. It runs in a JVM of its own
+```
+
+## Work on the pages
+
+Start the App as above. Then, in a second terminal:
+
+```bash
+cd replay-app/frontend
+```
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+Open http://localhost:5173. A change in a page shows at once. The calls to `/api` go on to the App on port 8080.
+
+`npm run build` checks the types and builds the pages. `npm run lint` checks the code.
+
+## Tests
+
+```bash
+./gradlew :replay-app-backend:test
+```
+
+The backend has 78 specs. One of them starts the whole App, starts a replay of 2 made-up hours over HTTP and reads the report. The specs need no Node, and they run with `./gradlew build` too.
+
+## What the demo is built with
+
+| Part | Library | Why |
+|---|---|---|
+| Endpoints | Tapir on Netty, with Circe | An endpoint is described once. The server and the API page come from that description |
+| Database | plain JDBC, HikariCP, Flyway, H2 | A small pool, and the tables are made by numbered SQL files. Another database needs another URL and its driver |
+| Settings | Typesafe Config | The same as in the framework |
+| Logging | SLF4J | Netty, HikariCP and Flyway log through it |
+| Pages | React, React Router, TanStack Query, Vite, TypeScript | TanStack Query asks the App again every few seconds. That is the whole live update |
+
+The framework uses none of the new libraries. They are in `gradle/libs.versions.toml` under a comment.
+
+## The rules of this repository
+
+The constraints in [docs/0-requirements.md, section 6](../docs/0-requirements.md#6-constraints) are written for the framework, because the framework moves into the main repository. The demo keeps the ones that the build checks, and not all of the others:
+
+- **Kept:** Scala 2.13, Gradle with the wrapper, JDK 21, Scalafmt, and no compiler warning.
+- **Not kept:** the pages are TypeScript (C1). The libraries above are not on the list (C3). The parts are wired by hand in `ReplayApp.scala`, not by Guice. The specs use one fake that is written by hand, `FakeChildJvm`.
+
+The four data rules hold in the demo too:
+
+1. **Recorded production data never leaves the App.** The demo holds made-up data only. Its folder must be outside any repository. The App shows counts, hour keys and the words of the framework. A value of a recorded field shows only in the full report, which the framework writes with its allowlist.
+2. **Logins live only in the environment.** The App has one login, for its database.
+3. **No guard is weakened.** Every replay runs the pre-checks of the framework. A Mismatch is shown as a Mismatch.
+4. **The production classpath of MPBE must not load fakes.** The demo has no MPBE. Its image is built from test code of the framework only.
