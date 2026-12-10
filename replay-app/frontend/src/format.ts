@@ -1,4 +1,4 @@
-import type { Counts, Replay, ReplayState } from './api.ts'
+import type { Counts, Replay, ReplayState, Verdict } from './api.ts'
 
 // The fixed words of the App. A page never makes up its own word for a state or a verdict.
 export const stateWords: Record<ReplayState, string> = {
@@ -9,15 +9,23 @@ export const stateWords: Record<ReplayState, string> = {
   failed: 'Failed',
 }
 
-export const verdictWords: Record<string, string> = {
+export const verdictWords: Record<Verdict, string> = {
   match: 'Match',
   expected: 'Expected difference',
   mismatch: 'Mismatch',
   couldnt: "Couldn't replay",
 }
 
+// The verdicts in the order that every page shows them.
+export const verdicts: Verdict[] = ['match', 'expected', 'mismatch', 'couldnt']
+
+// The word for a verdict that a report names. A name that the pages do not know is shown as it is.
+export function verdictWord(verdict: string): string {
+  return Object.hasOwn(verdictWords, verdict) ? verdictWords[verdict as Verdict] : verdict
+}
+
 // The verdicts in the order of the report, with the count of each.
-export function verdictRows(counts: Counts): { verdict: string; runs: number }[] {
+export function verdictRows(counts: Counts): { verdict: Verdict; runs: number }[] {
   return [
     { verdict: 'match', runs: counts.match },
     { verdict: 'expected', runs: counts.expected },
@@ -49,6 +57,33 @@ export function rangeTime(time: string): string {
   return `${day} ${months[month - 1]} ${year} ${clock}`
 }
 
+// A time of a time range without its year, like 8 Dec 00:00. The list of replays is short on space.
+function shortRangeTime(time: string): string {
+  const [date, clock] = time.split('T')
+  const [, month, day] = date.split('-').map(Number)
+  return `${day} ${months[month - 1]} ${clock}`
+}
+
+// The time range of a replay in the list, like 8 Dec 00:00 – 9 Dec 00:00. It belongs to the production zone.
+export function shortRange(from: string, to: string): string {
+  return `${shortRangeTime(from)} – ${shortRangeTime(to)}`
+}
+
+// An instant of the API in the list, like 10 Dec, 09:45. It is in the time zone of the reader,
+// unless another zone is named.
+export function shortTime(instant: string, timeZone?: string): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(instant))
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((found) => found.type === type)?.value ?? ''
+  return `${Number(part('day'))} ${months[Number(part('month')) - 1]}, ${part('hour')}:${part('minute')}`
+}
+
 // An hour as the framework writes it, like 2026120100.
 export function hourKey(key: string): string {
   return rangeTime(`${key.slice(0, 4)}-${key.slice(4, 6)}-${key.slice(6, 8)}T${key.slice(8, 10)}:00`)
@@ -63,6 +98,24 @@ export function timeRange(replay: Replay): string {
 export function shortDigest(digest: string): string {
   const [algorithm, hex] = digest.split(':')
   return hex === undefined ? digest : `${algorithm}:${hex.slice(0, 12)}`
+}
+
+// The two ends of a digest, like c41a…2e9b. The list of replays has room for no more.
+export function digestEnds(digest: string): string {
+  const hex = digest.includes(':') ? digest.slice(digest.indexOf(':') + 1) : digest
+  return hex.length > 8 ? `${hex.slice(0, 4)}…${hex.slice(-4)}` : hex
+}
+
+// The first letters of the first and the last word of a name, like AT for Alex Tan.
+export function initials(name: string): string {
+  const words = name.split(/\s+/).filter((word) => word !== '')
+  const picked = words.length > 1 ? [words[0], words[words.length - 1]] : words
+  return picked.map((word) => Array.from(word)[0].toUpperCase()).join('')
+}
+
+// How much of a whole is done, as a whole number from 0 to 100.
+export function percent(done: number, of: number): number {
+  return of > 0 ? Math.min(100, Math.max(0, Math.round((done * 100) / of))) : 0
 }
 
 export function duration(from: string | null, to: string | null): string {

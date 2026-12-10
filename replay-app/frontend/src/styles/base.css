@@ -1,0 +1,99 @@
+/* The look of the Replay App: the fixed values of the design handoff, section "Visual style".
+   A component takes its colours from here, so that a colour has one place. */
+:root {
+  /* Surfaces */
+  --page: #f7f7f5;
+  --card: #ffffff;
+  --quiet-fill: #fafaf9; /* table header row, row hover */
+  --chip: #f0eeec; /* chips, count pills, the active nav pill */
+
+  /* Lines */
+  --border: #e7e5e4; /* card and table borders, the line under the top bar */
+  --row-line: #efedea; /* lines between table rows */
+  --input-border: #d6d3d1;
+
+  /* Text */
+  --ink: #1c1917; /* text, primary button, logo tile, active tab underline */
+  --ink-secondary: #44403c;
+  --ink-label: #57534e; /* labels, table headers, links */
+  --ink-quiet: #78716c;
+  --ink-placeholder: #a8a29e; /* placeholders, steps not reached yet */
+  --disabled-fill: #e7e5e4; /* a disabled button, with --ink-quiet as its text */
+
+  /* Blue marks focus, selection, live progress and chart lines */
+  --blue: #2563eb;
+  --blue-text: #1d4ed8; /* the text of a running state */
+  --blue-light: #93b4f5; /* the hour in progress */
+  --blue-tint: #eff4ff; /* a running state, the info banner */
+  --blue-tint-text: #1e3a8a;
+  --selected-fill: #f5f8ff;
+
+  /* The state Failed */
+  --failed-fill: #fff1f2;
+  --failed-text: #be123c;
+
+  /* Verdicts: icon and bar, text, icon circle. Every verdict also has an icon, so colour is never the only sign. */
+  --match: #0d9488;
+  --match-text: #0f766e;
+  --match-fill: #e6f4f1;
+  --expected: #7c3aed;
+  --expected-text: #6d28d9;
+  --expected-fill: #f1ebfe;
+  --mismatch: #e11d48;
+  --mismatch-text: #be123c;
+  --mismatch-fill: #ffe4e8;
+  --couldnt: #d97706;
+  --couldnt-text: #b45309;
+  --couldnt-fill: #fef3e2;
+
+  --font: Inter, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font);
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* :where keeps these two rules weak, so that a component can set the colour of its own links. */
+:where(a) {
+  color: var(--ink);
+}
+
+:where(a:hover) {
+  color: var(--ink-label);
+}
+
+/* Every link, button and field shows the same ring when the keyboard reaches it. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* A primary button, also when it is a link: New replay. */
+.primary-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+/* A card: the white box that holds a table or a panel. */
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}

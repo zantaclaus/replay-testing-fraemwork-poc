@@ -2,6 +2,9 @@
 
 export type ReplayState = 'queued' | 'pulling' | 'replaying' | 'done' | 'failed'
 
+// The four verdicts of a recorded run: Match, Expected difference, Mismatch, Couldn't replay.
+export type Verdict = 'match' | 'expected' | 'mismatch' | 'couldnt'
+
 export type Image = {
   reference: string
   repository: string
@@ -35,7 +38,12 @@ export type Replay = {
   zone: string
   hours: number
   state: ReplayState
+  // Set while the replay runs. While it pulls, `of` is the count of the hours that were missing.
+  // While it replays, `of` is the count of all hours of the time range.
+  hoursSoFar: { done: number; of: number } | null
   failure: string | null
+  // The user who started the replay. A replay from before the App kept the name has none.
+  startedBy: string | null
   createdAt: string
   startedAt: string | null
   finishedAt: string | null
@@ -75,10 +83,11 @@ export type ReplayStatus = {
   report: Report | null
 }
 
-// What the pages must know about the App: the zone of a time range, and how long a range can be.
+// What the pages must know about the App: the zone of a time range, how long a range can be, and who uses them.
 export type Settings = {
   zone: string
   maxHours: number
+  user: { name: string }
 }
 
 export type StartReplay = {
@@ -137,3 +146,6 @@ export function startReplay(body: StartReplay): Promise<Replay> {
 export function hasEnded(state: ReplayState): boolean {
   return state === 'done' || state === 'failed'
 }
+
+// While a replay waits or runs, a page asks the App again this often: every 5 seconds.
+export const refreshMs = 5000

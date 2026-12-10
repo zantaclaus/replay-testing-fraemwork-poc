@@ -91,12 +91,22 @@ val frontendBuild = tasks.register<Exec>("frontendBuild") {
     workingDir = frontendDirectory.asFile
     commandLine(npm, "run", "build")
     inputs.dir(frontendDirectory.dir("src"))
+    inputs.dir(frontendDirectory.dir("public"))
     inputs.files(
         fileTree(frontendDirectory) {
             include("*.json", "*.ts", "*.js", "*.html")
         }
     )
     outputs.dir(frontendDirectory.dir("dist"))
+}
+
+// The specs of the pages run with Node. They are not a part of `build`, so that a build needs no Node.
+tasks.register<Exec>("frontendTest") {
+    group = "replay app"
+    description = "Runs the specs of the pages."
+    dependsOn(frontendInstall)
+    workingDir = frontendDirectory.asFile
+    commandLine(npm, "test")
 }
 
 // Every -PreplayApp.<name>=<value> becomes the setting replayApp.<name> of the App.

@@ -1,0 +1,111 @@
+import type { Verdict } from '../api.ts'
+
+// The icons of the design, as SVG line icons. Each one is drawn on a 16 by 16 grid.
+// An icon is decoration unless it gets a label: then a screen reader reads the label.
+
+type IconProps = {
+  size: number
+  label?: string
+  className?: string
+}
+
+function accessibility(label: string | undefined) {
+  return label === undefined ? ({ 'aria-hidden': true } as const) : ({ 'aria-label': label, role: 'img' } as const)
+}
+
+// The sign of the App: an arrow that turns back.
+export function LogoIcon({ size, strokeWidth }: { size: number; strokeWidth: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M3.2 8a4.8 4.8 0 1 0 1.5-3.5" />
+      <path d="M4.4 1.9v2.9h2.9" />
+    </svg>
+  )
+}
+
+export function PlusIcon({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      aria-hidden
+    >
+      <path d="M8 3v10M3 8h10" />
+    </svg>
+  )
+}
+
+// "!" in a circle: the sign of the state Failed.
+export function FailedIcon({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      aria-hidden
+    >
+      <circle cx="8" cy="8" r="6.2" />
+      <path d="M8 4.8v3.6M8 11v.01" />
+    </svg>
+  )
+}
+
+// Match is a check mark, Expected difference an equals sign, Mismatch a cross, Couldn't replay a warning triangle.
+export function VerdictIcon({ verdict, size, label, className }: IconProps & { verdict: Verdict }) {
+  const common = {
+    className,
+    width: size,
+    height: size,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeLinecap: 'round',
+    ...accessibility(label),
+  } as const
+  switch (verdict) {
+    case 'match':
+      return (
+        <svg {...common} strokeWidth={2.2} strokeLinejoin="round">
+          <path d="M3 8.5l3.2 3.2L13 4.8" />
+        </svg>
+      )
+    case 'expected':
+      return (
+        <svg {...common} strokeWidth={2.2}>
+          <path d="M3.5 6h9M3.5 10.5h9" />
+        </svg>
+      )
+    case 'mismatch':
+      return (
+        <svg {...common} strokeWidth={2.2}>
+          <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+        </svg>
+      )
+    case 'couldnt':
+      return (
+        <svg {...common} strokeWidth={2} strokeLinejoin="round">
+          <path d="M8 2.2l6.3 11.3H1.7z" />
+          <path d="M8 6.8v2.8M8 11.6v.01" />
+        </svg>
+      )
+  }
+}

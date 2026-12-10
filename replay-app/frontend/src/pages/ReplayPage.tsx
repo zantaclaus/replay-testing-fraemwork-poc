@@ -11,6 +11,7 @@ import {
   stateWords,
   timeRange,
   verdictRows,
+  verdictWord,
   verdictWords,
 } from '../format.ts'
 
@@ -99,7 +100,7 @@ function ReportPart({ totals, report }: { totals: Counts; report: Report | null 
               <tbody>
                 {report.groups.map((group) => (
                   <tr key={`${group.verdict} ${group.reasonKind} ${group.reason}`}>
-                    <td>{verdictWords[group.verdict] ?? group.verdict}</td>
+                    <td>{verdictWord(group.verdict)}</td>
                     <td>
                       {group.reason}
                       <br />

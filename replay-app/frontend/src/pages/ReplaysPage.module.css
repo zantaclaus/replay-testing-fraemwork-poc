@@ -1,0 +1,18 @@
+.page {
+  box-sizing: border-box;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 32px 40px 64px;
+}
+
+/* One line in a card: the list is loading, or the App could not give it. */
+.note {
+  margin: 0 0 14px;
+  padding: 20px;
+  color: var(--ink-label);
+  font-size: 14px;
+}
+
+.error {
+  color: var(--failed-text);
+}

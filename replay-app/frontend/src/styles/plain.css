@@ -1,0 +1,69 @@
+/* The plain look of the pages that the design has not reached yet: New replay and the page of one replay.
+   Every rule is under .plain, so that it cannot touch a page that has the designed look. */
+.plain {
+  box-sizing: border-box;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 8px 40px 64px;
+  line-height: 1.5;
+}
+
+.plain table {
+  border-collapse: collapse;
+}
+
+.plain th,
+.plain td {
+  padding: 0.3rem 0.75rem;
+  border: 1px solid #ccc;
+  text-align: left;
+  vertical-align: top;
+}
+
+.plain .number {
+  text-align: right;
+}
+
+.plain dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1.5rem;
+}
+
+.plain dd {
+  margin: 0;
+}
+
+.plain fieldset {
+  margin-bottom: 1rem;
+}
+
+.plain label {
+  margin-right: 1.5rem;
+}
+
+.plain label input {
+  margin-left: 0.5rem;
+}
+
+.plain .choice {
+  display: block;
+}
+
+.plain .choice input {
+  margin: 0 0.5rem 0 0;
+}
+
+.plain progress {
+  width: 24rem;
+  max-width: 100%;
+}
+
+.plain .error,
+.plain .state.failed {
+  color: #b00020;
+}
+
+.plain .state.done {
+  color: #1b6e2d;
+}
