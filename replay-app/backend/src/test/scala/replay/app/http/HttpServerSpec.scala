@@ -98,11 +98,12 @@ class HttpServerSpec extends AnyWordSpec with Matchers {
     """{"image": "demo/task-service:demo-1", "handler": "fixture", "from": "2026-12-01T00:00", "to": "2026-12-01T03:00"}"""
 
   "The API" should {
-    "tell the pages the zone and the longest time range" in withServer { server =>
+    "tell the pages the zone, the longest time range and the user" in withServer { server =>
       val response = server.get("/api/settings")
 
       response.statusCode() shouldBe 200
-      json(response) shouldBe parse("""{"zone": "UTC", "maxHours": 336}""").getOrElse(Json.Null)
+      json(response) shouldBe
+        parse("""{"zone": "UTC", "maxHours": 336, "user": {"name": "Alex Tan"}}""").getOrElse(Json.Null)
     }
 
     "list the images and the task handlers of an image" in withServer { server =>
@@ -123,8 +124,13 @@ class HttpServerSpec extends AnyWordSpec with Matchers {
       json(started).hcursor.get[String]("state") shouldBe Right("queued")
       json(started).hcursor.get[Int]("hours") shouldBe Right(3)
       json(started).hcursor.get[String]("from") shouldBe Right("2026-12-01T00:00")
+      json(started).hcursor.get[String]("startedBy") shouldBe Right("Alex Tan")
 
-      json(server.get("/api/replays")).hcursor.downArray.get[String]("id") shouldBe Right(id)
+      val listed = json(server.get("/api/replays")).hcursor.downArray
+      listed.get[String]("id") shouldBe Right(id)
+      listed.get[String]("startedBy") shouldBe Right("Alex Tan")
+      // A replay that waits has no hours so far.
+      listed.get[Option[Json]]("hoursSoFar") shouldBe Right(None)
       val status = json(server.get(s"/api/replays/$id")).hcursor
       status.downField("replay").get[String]("id") shouldBe Right(id)
       status.get[Option[Int]]("ahead") shouldBe Right(Some(0))

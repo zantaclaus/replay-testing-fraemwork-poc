@@ -12,6 +12,8 @@ final case class ImageRef(
 }
 
 // One replay of one task handler: what was asked, where it stands, and the counts once it is done.
+// `startedBy` is the name of the user who asked for it. A replay from before the App kept the name has none.
+// `hoursPresent` is set when the pull starts: how many hours of the time range were in the App already.
 final case class Replay(
     id: String,
     image: ImageRef,
@@ -19,8 +21,10 @@ final case class Replay(
     window: ReplayWindow,
     state: ReplayState,
     failure: Option[String],
+    startedBy: Option[String],
     createdAt: Instant,
     startedAt: Option[Instant],
     finishedAt: Option[Instant],
+    hoursPresent: Option[Int],
     totals: Option[VerdictCounts]
 )

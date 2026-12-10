@@ -61,7 +61,9 @@ final class ReplayRunner(
   private def steps(replay: Replay): Either[String, VerdictCounts] =
     for {
       files <- imageCatalog.files(replay.image)
-      _ = repository.markPulling(id = replay.id, at = clock.instant())
+      // Counted before the pull, so that the pages can tell the missing hours from the ones that were there.
+      present = frameworkFiles.pulledRuns(handler = replay.handler, hourKeys = replay.window.hourKeys).size
+      _ = repository.markPulling(id = replay.id, at = clock.instant(), hoursPresent = present)
       _ <- step(replay = replay, files = files, mainClass = PullMain, name = PullStep)
       _ = repository.markReplaying(replay.id)
       _ <- step(replay = replay, files = files, mainClass = ReplayMain, name = ReplayStep)

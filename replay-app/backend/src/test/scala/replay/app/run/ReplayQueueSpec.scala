@@ -40,7 +40,7 @@ class ReplayQueueSpec extends AnyWordSpec with Matchers with Eventually {
             case (id, second) =>
               repository.insert(TestData.replay(id = id, createdAt = t0.plusSeconds(second)).copy(image = image))
           }
-          repository.markPulling(id = "aaaaaaaaaaaa", at = t0)
+          repository.markPulling(id = "aaaaaaaaaaaa", at = t0, hoursPresent = 0)
           repository.markReplaying("aaaaaaaaaaaa")
           val childJvm = new FakeChildJvm(onRun = { command =>
             FakeChildJvm.writeReport(command = command, runs = 10, mismatch = 1); 0

@@ -19,7 +19,7 @@ object Endpoints {
     api.get
       .in("settings")
       .out(jsonBody[SettingsView])
-      .summary("What the pages must know: the zone of a time range, and how many hours a range can have")
+      .summary("What the pages must know: the zone of a time range, how many hours a range can have, and the user")
 
   val images: PublicEndpoint[Unit, Failure, Vector[ImageView], Any] =
     api.get
@@ -55,7 +55,7 @@ object Endpoints {
     api.get
       .in("replays")
       .out(jsonBody[Vector[ReplayView]])
-      .summary("The replays, the newest first")
+      .summary("The replays, the newest first. A replay that runs has its hours so far")
 
   val replay: PublicEndpoint[String, Failure, ReplayStatusView, Any] =
     api.get

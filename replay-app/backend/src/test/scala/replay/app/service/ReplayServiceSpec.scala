@@ -89,6 +89,8 @@ class ReplayServiceSpec extends AnyWordSpec with Matchers {
       started.handler shouldBe "fixture"
       started.window.hourKeys shouldBe Vector("2026120100", "2026120101", "2026120102")
       started.createdAt shouldBe now
+      started.startedBy shouldBe Some(TestData.User)
+      started.hoursPresent shouldBe None
       fixture.repository.find(started.id) shouldBe Some(started)
       fixture.queued.toVector shouldBe Vector(started.id)
     }
@@ -153,22 +155,24 @@ class ReplayServiceSpec extends AnyWordSpec with Matchers {
       val waiting = TestData.replay(id = "bbbbbbbbbbbb", createdAt = now.minusSeconds(20))
       val last = TestData.replay(id = "cccccccccccc", createdAt = now.minusSeconds(10))
       Vector(running, waiting, last).foreach(fixture.repository.insert)
-      fixture.repository.markPulling(id = running.id, at = now)
+      fixture.repository.markPulling(id = running.id, at = now, hoursPresent = 0)
 
       val status = fixture.service.status(last.id).fold(failure => fail(failure.message), identity)
 
       // One replay runs, and one that was asked earlier waits.
       status.ahead shouldBe Some(2)
+      status.hoursSoFar shouldBe None
       status.progress shouldBe None
       status.report shouldBe None
     }
 
     "count the hours that are in the store while a replay pulls" in withFixture { fixture =>
       val replay = fixture.start()
-      fixture.repository.markPulling(id = replay.id, at = now)
+      fixture.repository.markPulling(id = replay.id, at = now, hoursPresent = 0)
       TestData.write(fixture.config.dataRoot.resolve("store/fixture/20261201/00/manifest.json"), """{"runs": 600}""")
       TestData.write(fixture.config.dataRoot.resolve("store/fixture/20261201/02/manifest.json"), """{"runs": 500}""")
 
+      fixture.service.status(replay.id).map(_.hoursSoFar) shouldBe Right(Some(HoursSoFar(done = 2, of = 3)))
       fixture.service.status(replay.id).map(_.progress) shouldBe Right(
         Some(
           ReplayProgress(
@@ -185,7 +189,7 @@ class ReplayServiceSpec extends AnyWordSpec with Matchers {
 
     "add up the hours of the framework's session while a replay replays" in withFixture { fixture =>
       val replay = fixture.start()
-      fixture.repository.markPulling(id = replay.id, at = now)
+      fixture.repository.markPulling(id = replay.id, at = now, hoursPresent = 0)
       fixture.repository.markReplaying(replay.id)
       val data = fixture.config.dataRoot
       Vector("00" -> 600, "01" -> 400, "02" -> 500).foreach { case (hour, runs) =>
@@ -202,6 +206,7 @@ class ReplayServiceSpec extends AnyWordSpec with Matchers {
       )
       TestData.write(session.resolve("units/2026120101/replay-progress.json"), """{"runsDone": 150}""")
 
+      fixture.service.status(replay.id).map(_.hoursSoFar) shouldBe Right(Some(HoursSoFar(done = 1, of = 3)))
       fixture.service.status(replay.id).map(_.progress) shouldBe Right(
         Some(
           ReplayProgress(
@@ -232,6 +237,7 @@ class ReplayServiceSpec extends AnyWordSpec with Matchers {
 
       status.replay.totals shouldBe Some(totals)
       status.report.map(_.totals) shouldBe Some(totals)
+      status.hoursSoFar shouldBe None
       status.progress shouldBe None
       fixture.service.reportPage(replay.id) shouldBe
         Right(fixture.config.reportRoot(replay.id).resolve("20261210-164814-2a25/report.html"))
@@ -251,7 +257,62 @@ class ReplayServiceSpec extends AnyWordSpec with Matchers {
       val newer = TestData.replay(id = "bbbbbbbbbbbb", createdAt = now)
       Vector(older, newer).foreach(fixture.repository.insert)
 
-      fixture.service.list().map(_.id) shouldBe Vector("bbbbbbbbbbbb", "aaaaaaaaaaaa")
+      fixture.service.list().map(_.replay.id) shouldBe Vector("bbbbbbbbbbbb", "aaaaaaaaaaaa")
+    }
+
+    "have no hours so far for a replay that waits, is done or failed" in withFixture { fixture =>
+      val waiting = TestData.replay(id = "aaaaaaaaaaaa", createdAt = now.minusSeconds(30))
+      val done = TestData.replay(id = "bbbbbbbbbbbb", createdAt = now.minusSeconds(20))
+      val failed = TestData.replay(id = "cccccccccccc", createdAt = now.minusSeconds(10))
+      Vector(waiting, done, failed).foreach(fixture.repository.insert)
+      fixture.repository.markDone(id = done.id, totals = VerdictCounts.empty, at = now)
+      fixture.repository.markFailed(id = failed.id, failure = "it failed", at = now)
+
+      fixture.service.list().map(_.hoursSoFar) shouldBe Vector(None, None, None)
+    }
+
+    "count only the hours that were missing while a replay pulls" in withFixture { fixture =>
+      val store = fixture.config.dataRoot.resolve("store/fixture/20261201")
+      // Two of the five hours are in the App before the pull starts.
+      Vector("00", "01").foreach(hour => TestData.write(store.resolve(s"$hour/manifest.json"), """{"runs": 600}"""))
+      val replay = fixture.start(from = "2026-12-01T00:00", to = "2026-12-01T05:00")
+      fixture.repository.markPulling(id = replay.id, at = now, hoursPresent = 2)
+
+      fixture.service.list().map(_.hoursSoFar) shouldBe Vector(Some(HoursSoFar(done = 0, of = 3)))
+
+      TestData.write(store.resolve("02/manifest.json"), """{"runs": 500}""")
+      fixture.service.list().map(_.hoursSoFar) shouldBe Vector(Some(HoursSoFar(done = 1, of = 3)))
+
+      Vector("03", "04").foreach(hour => TestData.write(store.resolve(s"$hour/manifest.json"), """{"runs": 500}"""))
+      fixture.service.list().map(_.hoursSoFar) shouldBe Vector(Some(HoursSoFar(done = 3, of = 3)))
+    }
+
+    "count nothing while a replay pulls and no hour was missing" in withFixture { fixture =>
+      val store = fixture.config.dataRoot.resolve("store/fixture/20261201")
+      Vector("00", "01", "02").foreach(hour => TestData.write(store.resolve(s"$hour/manifest.json"), """{"runs": 9}"""))
+      val replay = fixture.start()
+      fixture.repository.markPulling(id = replay.id, at = now, hoursPresent = 3)
+
+      fixture.service.list().map(_.hoursSoFar) shouldBe Vector(None)
+    }
+
+    "count the replayed hours of all hours while a replay replays" in withFixture { fixture =>
+      val replay = fixture.start()
+      // Two of the three hours were in the App before the pull. They count again once the replay replays.
+      fixture.repository.markPulling(id = replay.id, at = now, hoursPresent = 2)
+      fixture.repository.markReplaying(replay.id)
+      val session = fixture.config.dataRoot.resolve("sessions/20261210-164814-2a25")
+      TestData.write(
+        session.resolve("session.json"),
+        s"""{"options": {"reportRoot": "${fixture.config.reportRoot(replay.id)}"}}"""
+      )
+
+      fixture.service.list().map(_.hoursSoFar) shouldBe Vector(Some(HoursSoFar(done = 0, of = 3)))
+
+      TestData.write(session.resolve("units/2026120100/unit.json"), """{"runs": 600, "verdicts": {"match": 600}}""")
+      TestData.write(session.resolve("units/2026120101/unit.json"), """{"runs": 400, "verdicts": {"match": 400}}""")
+      TestData.write(session.resolve("units/2026120102/replay-progress.json"), """{"runsDone": 150}""")
+      fixture.service.list().map(_.hoursSoFar) shouldBe Vector(Some(HoursSoFar(done = 2, of = 3)))
     }
   }
 }

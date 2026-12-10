@@ -15,12 +15,13 @@ import scala.util.Using
 final class ReplayRepository(database: Database) {
 
   private val Columns =
-    "id, image_repository, image_tag, image_digest, handler, from_hour, to_hour, state, failure, " +
-      "created_at_ms, started_at_ms, finished_at_ms, runs, runs_match, runs_expected, runs_mismatch, runs_couldnt"
+    "id, image_repository, image_tag, image_digest, handler, from_hour, to_hour, state, failure, started_by, " +
+      "created_at_ms, started_at_ms, finished_at_ms, hours_present, " +
+      "runs, runs_match, runs_expected, runs_mismatch, runs_couldnt"
 
   def insert(replay: Replay): Unit =
     update(
-      s"insert into replays ($Columns) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      s"insert into replays ($Columns) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       replay.id,
       replay.image.repository,
       replay.image.tag,
@@ -30,9 +31,11 @@ final class ReplayRepository(database: Database) {
       replay.window.toKey,
       replay.state.name,
       replay.failure,
+      replay.startedBy,
       replay.createdAt.toEpochMilli,
       replay.startedAt.map(_.toEpochMilli),
       replay.finishedAt.map(_.toEpochMilli),
+      replay.hoursPresent,
       replay.totals.map(_.runs),
       replay.totals.map(_.matched),
       replay.totals.map(_.expected),
@@ -81,11 +84,13 @@ final class ReplayRepository(database: Database) {
       }
     }
 
-  def markPulling(id: String, at: Instant): Unit =
+  // `hoursPresent`: how many hours of the time range are in the App already, before this pull.
+  def markPulling(id: String, at: Instant, hoursPresent: Int): Unit =
     update(
-      "update replays set state = ?, started_at_ms = ? where id = ?",
+      "update replays set state = ?, started_at_ms = ?, hours_present = ? where id = ?",
       ReplayState.Pulling.name,
       at.toEpochMilli,
+      hoursPresent,
       id
     )
 
@@ -170,9 +175,11 @@ final class ReplayRepository(database: Database) {
       state =
         ReplayState.parse(rows.getString("state")).fold(problem => throw new IllegalStateException(problem), identity),
       failure = Option(rows.getString("failure")),
+      startedBy = Option(rows.getString("started_by")),
       createdAt = Instant.ofEpochMilli(rows.getLong("created_at_ms")),
       startedAt = optionalLong(rows, "started_at_ms").map(Instant.ofEpochMilli),
       finishedAt = optionalLong(rows, "finished_at_ms").map(Instant.ofEpochMilli),
+      hoursPresent = optionalLong(rows, "hours_present").map(_.toInt),
       totals = optionalLong(rows, "runs").map { runs =>
         VerdictCounts(
           runs = runs,

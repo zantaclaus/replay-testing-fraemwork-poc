@@ -68,12 +68,16 @@ object TestData {
       imagesRoot = home.resolve("images"),
       runtimeLib = home.resolve("runtime"),
       staticDir = None,
+      userName = User,
       databaseUrl = "",
       productionZone = ZoneId.of("UTC"),
       heapMb = 256,
       replayOptions = Map("source" -> "synthetic")
     )
   }
+
+  // A made-up user, the one of the sample data of the design.
+  val User = "Alex Tan"
 
   val image: ImageRef = ImageRef(repository = "demo/task-service", tag = "demo-1", digest = "sha256:" + "ab" * 32)
 
@@ -88,9 +92,11 @@ object TestData {
       window = window,
       state = ReplayState.Queued,
       failure = None,
+      startedBy = Some(User),
       createdAt = createdAt,
       startedAt = None,
       finishedAt = None,
+      hoursPresent = None,
       totals = None
     )
 }

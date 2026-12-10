@@ -8,6 +8,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import replay.app.config.AppConfig
 import replay.app.image.Image
 import replay.app.model.ImageRef
 import replay.app.model.Replay
@@ -15,6 +16,7 @@ import replay.app.model.ReplayWindow
 import replay.app.model.VerdictCounts
 import replay.app.run.ReportCoverage
 import replay.app.run.ReportGroup
+import replay.app.service.HoursSoFar
 import replay.app.service.ReplayProgress
 import replay.app.service.ReplayStatus
 import sttp.tapir.Schema
@@ -23,10 +25,14 @@ import sttp.tapir.Schema
 
 final case class ErrorView(message: String)
 
-// What the pages must know about the App: the zone of a time range, and how long a range can be.
+// The user of the pages. The demo has no login yet: the name comes from the setting replayApp.user.name.
+final case class UserView(name: String)
+
+// What the pages must know about the App: the zone of a time range, how long a range can be, and who uses them.
 final case class SettingsView(
     zone: String,
-    maxHours: Int
+    maxHours: Int,
+    user: UserView
 )
 
 final case class ImageView(
@@ -66,6 +72,14 @@ final case class CountsView(
     couldnt: Long
 )
 
+// How far a running replay is, in hours. While it pulls, `of` is the count of the hours that were missing.
+// While it replays, `of` is the count of all hours of the time range.
+final case class HoursSoFarView(
+    done: Int,
+    of: Int
+)
+
+// `hoursSoFar` is set while the replay runs. `startedBy` is missing for a replay from before the App kept the name.
 final case class ReplayView(
     id: String,
     handler: String,
@@ -75,7 +89,9 @@ final case class ReplayView(
     zone: String,
     hours: Int,
     state: String,
+    hoursSoFar: Option[HoursSoFarView],
     failure: Option[String],
+    startedBy: Option[String],
     createdAt: String,
     startedAt: Option[String],
     finishedAt: Option[String],
@@ -126,12 +142,14 @@ final case class ReplayStatusView(
 
 object Views {
   implicit val errorCodec: Codec[ErrorView] = deriveCodec
+  implicit val userCodec: Codec[UserView] = deriveCodec
   implicit val settingsCodec: Codec[SettingsView] = deriveCodec
   implicit val imageCodec: Codec[ImageView] = deriveCodec
   implicit val handlersCodec: Codec[HandlersView] = deriveCodec
   implicit val startReplayCodec: Codec[StartReplayRequest] = deriveCodec
   implicit val imageRefCodec: Codec[ImageRefView] = deriveCodec
   implicit val countsCodec: Codec[CountsView] = deriveCodec
+  implicit val hoursSoFarCodec: Codec[HoursSoFarView] = deriveCodec
   implicit val replayCodec: Codec[ReplayView] = deriveCodec
   implicit val progressCodec: Codec[ProgressView] = deriveCodec
   implicit val groupCodec: Codec[GroupView] = deriveCodec
@@ -144,7 +162,12 @@ object Views {
 
   private val WindowTime = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm", Locale.ROOT)
 
-  def settings(zone: ZoneId): SettingsView = SettingsView(zone = zone.getId, maxHours = ReplayWindow.MaxHours)
+  def settings(config: AppConfig): SettingsView =
+    SettingsView(
+      zone = config.productionZone.getId,
+      maxHours = ReplayWindow.MaxHours,
+      user = UserView(name = config.userName)
+    )
 
   def image(image: Image): ImageView =
     ImageView(
@@ -158,7 +181,7 @@ object Views {
   def handlers(image: Image, names: Vector[String]): HandlersView =
     HandlersView(image = image.ref.reference, digest = image.ref.digest, handlers = names)
 
-  def replay(replay: Replay, zone: ZoneId): ReplayView =
+  def replay(replay: Replay, hoursSoFar: Option[HoursSoFar], zone: ZoneId): ReplayView =
     ReplayView(
       id = replay.id,
       handler = replay.handler,
@@ -168,7 +191,9 @@ object Views {
       zone = zone.getId,
       hours = replay.window.hourCount,
       state = replay.state.name,
+      hoursSoFar = hoursSoFar.map(hours => HoursSoFarView(done = hours.done, of = hours.of)),
       failure = replay.failure,
+      startedBy = replay.startedBy,
       createdAt = instant(replay.createdAt),
       startedAt = replay.startedAt.map(instant),
       finishedAt = replay.finishedAt.map(instant),
@@ -177,7 +202,7 @@ object Views {
 
   def status(status: ReplayStatus, zone: ZoneId): ReplayStatusView =
     ReplayStatusView(
-      replay = replay(replay = status.replay, zone = zone),
+      replay = replay(replay = status.replay, hoursSoFar = status.hoursSoFar, zone = zone),
       ahead = status.ahead,
       progress = status.progress.map(progress),
       report = status.report.map { report =>

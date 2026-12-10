@@ -39,10 +39,24 @@ final case class ReplayProgress(
     soFar: VerdictCounts
 )
 
-// Everything the page of one replay shows. `ahead` is set while the replay waits, `progress` while it runs,
-// and `report` once it is done.
+// How far a running replay is, in hours. While it pulls, only the hours that were missing count.
+// While it replays, every hour of the time range counts.
+final case class HoursSoFar(
+    done: Int,
+    of: Int
+)
+
+// One row of the list of replays. `hoursSoFar` is set while the replay runs.
+final case class ReplayRow(
+    replay: Replay,
+    hoursSoFar: Option[HoursSoFar]
+)
+
+// Everything the page of one replay shows. `ahead` is set while the replay waits, `hoursSoFar` and `progress`
+// while it runs, and `report` once it is done.
 final case class ReplayStatus(
     replay: Replay,
+    hoursSoFar: Option[HoursSoFar],
     ahead: Option[Int],
     progress: Option[ReplayProgress],
     report: Option[ReportSummary]
@@ -102,9 +116,11 @@ final class ReplayService(
         window = window,
         state = ReplayState.Queued,
         failure = None,
+        startedBy = Some(config.userName),
         createdAt = clock.instant(),
         startedAt = None,
         finishedAt = None,
+        hoursPresent = None,
         totals = None
       )
       repository.insert(replay)
@@ -112,14 +128,20 @@ final class ReplayService(
       replay
     }
 
-  def list(): Vector[Replay] = repository.newest(ReplayService.ListLimit)
+  // The newest replays first. Only one replay runs at a time, so the files of the framework are read for one row.
+  def list(): Vector[ReplayRow] =
+    repository.newest(ReplayService.ListLimit).map { replay =>
+      ReplayRow(replay = replay, hoursSoFar = runningProgress(replay).flatMap(hoursSoFar(replay, _)))
+    }
 
   def status(id: String): Either[ServiceFailure, ReplayStatus] =
     find(id).map { replay =>
+      val running = runningProgress(replay)
       ReplayStatus(
         replay = replay,
+        hoursSoFar = running.flatMap(hoursSoFar(replay, _)),
         ahead = Some(replay).filter(_.state == ReplayState.Queued).map(repository.ahead),
-        progress = Some(replay).filter(_.state.running).map(progress),
+        progress = running,
         report = Some(replay).filter(_.state == ReplayState.Done).flatMap(done =>
           frameworkFiles.report(config.reportRoot(done.id))
         )
@@ -136,6 +158,10 @@ final class ReplayService(
   private def find(id: String): Either[ServiceFailure, Replay] =
     Some(id).filter(ReplayService.IdPattern.matches(_)).flatMap(repository.find)
       .toRight(NotFound(s"There is no replay '$id'."))
+
+  // A replay that waits or has ended has no progress.
+  private def runningProgress(replay: Replay): Option[ReplayProgress] =
+    Some(replay).filter(_.state.running).map(progress)
 
   private def progress(replay: Replay): ReplayProgress = {
     val hourKeys = replay.window.hourKeys
@@ -154,6 +180,19 @@ final class ReplayService(
       runsReplayed = hours.map(_.runsReplayed).sum,
       soFar = hours.map(_.counts).foldLeft(VerdictCounts.empty)(_.plus(_))
     )
+  }
+
+  private def hoursSoFar(replay: Replay, progress: ReplayProgress): Option[HoursSoFar] = {
+    val present = replay.hoursPresent.getOrElse(0).min(progress.hoursTotal)
+    val missing = progress.hoursTotal - present
+    replay.state match {
+      // With no missing hour there is nothing to count: the pull step ends in a moment.
+      case ReplayState.Pulling if missing > 0 =>
+        Some(HoursSoFar(done = (progress.hoursPulled - present).max(0).min(missing), of = missing))
+      case ReplayState.Replaying =>
+        Some(HoursSoFar(done = progress.hoursReplayed, of = progress.hoursTotal))
+      case _ => None
+    }
   }
 
   private def session(replay: Replay): Option[String] =

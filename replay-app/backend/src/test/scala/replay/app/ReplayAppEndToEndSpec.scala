@@ -55,6 +55,7 @@ class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
         imagesRoot = folderOf("replayApp.imagesRoot"),
         runtimeLib = folderOf("replayApp.runtimeLib"),
         staticDir = None,
+        userName = TestData.User,
         databaseUrl = s"jdbc:h2:file:${home.resolve("db").resolve("replay-app")}",
         productionZone = ZoneId.of("UTC"),
         heapMb = 512,
@@ -118,10 +119,13 @@ class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
         report.headers().firstValue("Content-Type").orElse("") should startWith("text/html")
         report.body() should include("Replay report")
 
-        // The list shows the replay with its result.
+        // The list shows the replay with its result and with the user who started it.
         val listed = json(get(app.port, "/api/replays")).hcursor.downArray
         listed.get[String]("id") shouldBe Right(id)
         listed.downField("totals").get[Long]("runs") shouldBe Right(runs)
+        listed.get[Option[String]]("startedBy") shouldBe Right(Some(TestData.User))
+        // A replay that is done has no hours so far any more.
+        listed.get[Option[Json]]("hoursSoFar") shouldBe Right(None)
 
         // What the App wrote is all under its home folder: the pulled runs, the log of each step, and the report.
         Files.isDirectory(home.resolve("data").resolve("store").resolve("fixture")) shouldBe true

@@ -16,6 +16,7 @@ final case class AppConfig(
     imagesRoot: Path,
     runtimeLib: Path,
     staticDir: Option[Path],
+    userName: String,
     databaseUrl: String,
     productionZone: ZoneId,
     heapMb: Int,
@@ -34,6 +35,9 @@ final case class AppConfig(
 
 object AppConfig {
 
+  // The width of the column `started_by`.
+  val MaxUserNameLength = 200
+
   def load(): Either[String, AppConfig] = from(ConfigFactory.load())
 
   def from(config: Config): Either[String, AppConfig] =
@@ -47,6 +51,7 @@ object AppConfig {
       imagesRoot = folder(config.getString("imagesRoot")),
       runtimeLib = folder(config.getString("runtimeLib")),
       staticDir = Some(config.getString("staticDir")).filter(_.nonEmpty).map(folder),
+      userName = userName(config.getString("user.name")),
       databaseUrl = config.getString("database.url"),
       productionZone = ZoneId.of(config.getString("replay.productionZone")),
       heapMb = config.getInt("replay.heapMb"),
@@ -57,4 +62,13 @@ object AppConfig {
     )
 
   private def folder(path: String): Path = Paths.get(path).toAbsolutePath.normalize
+
+  // The name is shown on the pages and saved with every replay, so it must be there and fit its column.
+  private def userName(name: String): String =
+    name.trim match {
+      case "" => throw new IllegalArgumentException("user.name must not be empty")
+      case long if long.length > MaxUserNameLength =>
+        throw new IllegalArgumentException(s"user.name must have $MaxUserNameLength characters at most")
+      case good => good
+    }
 }
