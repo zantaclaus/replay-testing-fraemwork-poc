@@ -6,7 +6,7 @@ This repository holds the framework, its design, and a mock environment that nee
 
 **This branch holds the framework alone.** It builds and runs its own specs, which replay a small test agent, but it needs a real agent before it can replay anything of yours. The branch `feature/sample-agent-adapter` adds a sample agent: it shows what an agent team writes to plug an agent in, and it is the end-to-end example that the documents use.
 
-The folder `replay-app/` holds a demo of the Replay App: a web page with a button that starts a replay, a page for each replay, and the report. See [replay-app/README.md](replay-app/README.md). The demo is not part of the framework, and the numbers under "Status" count the framework alone. The demo adds 88 specs of its own to `./gradlew build`.
+The folder `replay-app/` holds a demo of the Replay App: a web page with a button that starts a replay, a page for each replay, and the report. See [replay-app/README.md](replay-app/README.md). The demo is not part of the framework, and the numbers under "Status" count the framework alone. The demo adds 89 specs of its own to `./gradlew build`.
 
 ## Documents
 

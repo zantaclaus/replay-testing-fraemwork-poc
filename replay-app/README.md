@@ -4,7 +4,7 @@ A small web app that starts a replay with a button, follows it on a page of its 
 
 It is a demo of the user journey in the design "Replay user journey". The replay is real: the framework of this repository runs it. The image registry, the warehouse and the login are stand-ins or left out, so the demo runs on one laptop and holds made-up data only.
 
-The pages get the look of the design "Replay App" step by step. The top bar and the list of replays have it now. The page New replay and the page of one replay are still plain. See [The look of the pages](#the-look-of-the-pages).
+The pages get the look of the design "Replay App" step by step. The top bar, the list of replays and the page New replay have it now. The page of one replay is still plain. See [The look of the pages](#the-look-of-the-pages).
 
 ## Start it
 
@@ -16,17 +16,20 @@ You need JDK 21, and Node 22.22 or newer with npm.
 
 Then open http://localhost:8080. Stop the App with Ctrl+C.
 
-The first start takes a few minutes, because Gradle and npm download what they need. The command builds the framework, the demo image and the pages, and then it starts the server.
+The first start takes a few minutes, because Gradle and npm download what they need. The command builds the framework, the demo images and the pages, and then it starts the server.
 
 ## Try it
 
-1. The first page is **Replays**: the list of all replays. It is empty at first. Press **New replay**. The image `demo/task-service:demo-1` is picked already. It holds one task handler, `fixture`.
-2. Keep the time range. It is the day before today, 24 hours. Press **Start replay**.
-3. The page of the replay opens. Its address has the replay id: `/replays/<replay id>`. You can close the page and open the address again later. The replay goes on.
-4. The page shows the state: **Queued**, **Pulling data**, **Replaying**, then **Done** or **Failed**. It updates by itself. A day takes about a minute.
-5. When the replay is done, the page shows the report: the count of each verdict, the groups of runs that are not a Match, and a link to the full report.
-6. Start a second replay while the first one runs. It waits in the queue, and the page says how many replays run before it.
-7. Go back to **Replays**. The list shows the newest replay first. A replay that runs shows its hours so far, like 14/24 h. A replay that is done shows the count of each verdict. The list updates by itself.
+1. The first page is **Replays**: the list of all replays. It is empty at first. Press **New replay**.
+2. Pick an image. The demo has three. `demo/task-service` has two builds, `demo-2` and `demo-1`. `demo/notify-service` has no task handler: pick it to see what the page says then.
+3. Pick the task handler `fixture`. The list comes from the image.
+4. Set the time range: a start and an end, each a date and a full hour. The times are in UTC. Take a day that is over, for example yesterday 00:00 to today 00:00. The line under **Start** names what is still missing.
+5. Press **Start**. The page of the replay opens. Its address has the replay id: `/replays/<replay id>`. You can close the page and open the address again later. The replay goes on.
+6. The page shows the state: **Queued**, **Pulling data**, **Replaying**, then **Done** or **Failed**. It updates by itself. A day takes about a minute.
+7. When the replay is done, the page shows the report: the count of each verdict, the groups of runs that are not a Match, and a link to the full report.
+8. Press **Replay again** on that page. New replay opens with the same task handler and time range. Pick the other build of `demo/task-service` and press **Start**.
+9. Start one more replay while another one runs. It waits in the queue, and its page says how many replays run before it.
+10. Go back to **Replays**. The list shows the newest replay first. A replay that runs shows its hours so far, like 14/24 h. A replay that is done shows the count of each verdict. The list updates by itself.
 
 The made-up runs hold about 5% Mismatch and 5% Couldn't replay on purpose, so the report has something to show.
 
@@ -35,8 +38,8 @@ The made-up runs hold about 5% Mismatch and 5% Couldn't replay on purpose, so th
 | Part | In this demo | In the real App |
 |---|---|---|
 | The replay | Real. The framework of this repository, in JVMs of its own | The same |
-| The image registry | A folder, `backend/build/demo-images/`. Every folder in it with an `image.json` is one image | Harbor |
-| The image | One image, built from the small test agent of the framework's specs | An image that the CI of MPBE pushed |
+| The image registry | A folder, `backend/build/demo-images/`. Every folder in it with an `image.json` is one image. The file names the image, and it can say when the image was pushed | Harbor |
+| The images | Three images. Two are builds of the small test agent of the framework's specs, with the same task handler. One holds no task handler. Their push times are made up | Images that the CI of MPBE pushed |
 | The recorded runs | Made up by the stand-in warehouse of the framework | The warehouse |
 | The App's database | H2, in one file | Not decided yet |
 | The login | None. A setting names the user (`user.name`), and the App listens on this machine only (`127.0.0.1`) | Not decided yet |
@@ -46,11 +49,11 @@ Not in the demo:
 - Harbor, and pulling an image from it.
 - A login.
 - A replay that runs without network and without logins. The demo only keeps the login of its own database away from the replayed code.
-- "Replay again", stopping a replay, and deleting old replays.
+- Stopping a replay, and deleting old replays.
 
 ## How a replay runs
 
-1. **Start replay** saves the replay in the database with the state `queued`, and puts it into the queue.
+1. **Start** saves the replay in the database with the state `queued`, and puts it into the queue.
 2. The queue runs one replay at a time. The others wait in the order they were asked.
 3. The App starts the framework two times, each time in a new JVM:
    - `replay.cli.ReplaySyncMain` pulls the hours that are missing. The state is `pulling`.
@@ -117,7 +120,7 @@ Every error is JSON with one field, `message`.
 ```
 replay-app/
   backend/                 the server (Scala)
-    demo-image/            the name of the demo image
+    demo-images/           the name and the push time of each demo image
     src/main/scala/replay/app/
       config/              the settings
       model/               a replay, its state, its time range
@@ -134,6 +137,7 @@ replay-app/
       test/                the sample data of the design, and what the specs share
       api.ts               the calls to the App, and the shapes of its JSON
       format.ts            the fixed words, and how a time or a number is written
+      newReplay.ts         the rules of the page New replay: the search, the time range, the line under Start
   adapter-lister/          a small program that prints the adapters of an image. It runs in a JVM of its own
 ```
 
@@ -149,9 +153,15 @@ The look comes from the design "Replay App": its handoff document and its frames
 |---|---|
 | The top bar | Built |
 | Replays, also when there is no replay yet | Built |
-| New replay, and New replay from Replay again | Plain |
-| One replay: Queued, Pulling data, Replaying, Failed | Plain |
+| New replay, and New replay from Replay again | Built |
+| One replay: Queued, Pulling data, Replaying, Failed | Plain, with a link "Replay again" |
 | The report in six tabs | Plain: the counts, the groups and a link to the report of the framework |
+
+A built page differs from its frame in a few places, on purpose:
+
+- **A time range names its zone.** The hours of a time range are hours of the production zone, so the pages write "UTC" next to them: "Time range (UTC)", "Start (UTC)", "End (UTC)". A time that is not part of a time range, like "Started at" or the push time of an image, is in the time zone of the reader.
+- **The App's own rules show before Start.** The line under Start also says "The time range can be 14 days at most." and "The time range must end before the current hour." These are rules of the App, with the App's words.
+- **Every link and button shows the same blue ring** when the keyboard reaches it.
 
 ## Work on the pages
 
@@ -179,13 +189,13 @@ Open http://localhost:5173. A change in a page shows at once. The calls to `/api
 ./gradlew :replay-app-backend:test
 ```
 
-The backend has 88 specs. One of them starts the whole App, starts a replay of 2 made-up hours over HTTP and reads the report. The specs need no Node, and they run with `./gradlew build` too.
+The backend has 89 specs. One of them starts the whole App, starts a replay of 2 made-up hours over HTTP and reads the report. The specs need no Node, and they run with `./gradlew build` too.
 
 ```bash
 ./gradlew :replay-app-backend:frontendTest
 ```
 
-The pages have 29 specs. They show a page with the sample data of the design and check what is on it. They need Node but no running App. They are not a part of `./gradlew build`, so that a build needs no Node.
+The pages have 84 specs. They show a page with the sample data of the design, use it as a user would, and check what is on it. They need Node but no running App. They are not a part of `./gradlew build`, so that a build needs no Node.
 
 ## What the demo is built with
 
