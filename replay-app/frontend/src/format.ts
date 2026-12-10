@@ -50,11 +50,12 @@ export function localTime(instant: string | null): string {
   return new Date(instant).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-// A time of a time range, like 2026-12-01T00:00. It is shown as it is: it belongs to the production zone.
+// A time of a time range, like 2026-12-01T00:00, as 1 Dec 2026, 00:00.
+// It is shown as it is: it belongs to the production zone.
 export function rangeTime(time: string): string {
   const [date, clock] = time.split('T')
   const [year, month, day] = date.split('-').map(Number)
-  return `${day} ${months[month - 1]} ${year} ${clock}`
+  return `${day} ${months[month - 1]} ${year}, ${clock}`
 }
 
 // A time of a time range without its year, like 8 Dec 00:00. The list of replays is short on space.
@@ -69,11 +70,12 @@ export function shortRange(from: string, to: string): string {
   return `${shortRangeTime(from)} – ${shortRangeTime(to)}`
 }
 
-// An instant of the API in the list, like 10 Dec, 09:45. It is in the time zone of the reader,
+// The parts of an instant of the API, like 2026-12-10T08:42:00Z. They are in the time zone of the reader,
 // unless another zone is named.
-export function shortTime(instant: string, timeZone?: string): string {
+function instantParts(instant: string, timeZone?: string): { day: string; year: string; clock: string } {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone,
+    year: 'numeric',
     month: 'numeric',
     day: 'numeric',
     hour: '2-digit',
@@ -81,7 +83,23 @@ export function shortTime(instant: string, timeZone?: string): string {
     hourCycle: 'h23',
   }).formatToParts(new Date(instant))
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((found) => found.type === type)?.value ?? ''
-  return `${Number(part('day'))} ${months[Number(part('month')) - 1]}, ${part('hour')}:${part('minute')}`
+  return {
+    day: `${Number(part('day'))} ${months[Number(part('month')) - 1]}`,
+    year: part('year'),
+    clock: `${part('hour')}:${part('minute')}`,
+  }
+}
+
+// An instant in the list of replays, like 10 Dec, 09:45. The list is short on space, so the year is left out.
+export function shortTime(instant: string, timeZone?: string): string {
+  const { day, clock } = instantParts(instant, timeZone)
+  return `${day}, ${clock}`
+}
+
+// An instant with its year, like 10 Dec 2026, 08:42.
+export function fullTime(instant: string, timeZone?: string): string {
+  const { day, year, clock } = instantParts(instant, timeZone)
+  return `${day} ${year}, ${clock}`
 }
 
 // An hour as the framework writes it, like 2026120100.
@@ -89,21 +107,25 @@ export function hourKey(key: string): string {
   return rangeTime(`${key.slice(0, 4)}-${key.slice(4, 6)}-${key.slice(6, 8)}T${key.slice(8, 10)}:00`)
 }
 
-export function timeRange(replay: Replay): string {
-  const hours = replay.hours === 1 ? '1 hour' : `${count(replay.hours)} hours`
-  return `${rangeTime(replay.from)} to ${rangeTime(replay.to)} ${replay.zone} (${hours})`
+// How long a time range is, like 1 hour or 24 hours.
+export function hourCount(hours: number): string {
+  return hours === 1 ? '1 hour' : `${count(hours)} hours`
 }
 
-// sha256:aa84cf75ab9c… is enough to tell two builds apart.
-export function shortDigest(digest: string): string {
-  const [algorithm, hex] = digest.split(':')
-  return hex === undefined ? digest : `${algorithm}:${hex.slice(0, 12)}`
+export function timeRange(replay: Replay): string {
+  return `${rangeTime(replay.from)} to ${rangeTime(replay.to)} ${replay.zone} (${hourCount(replay.hours)})`
 }
 
 // The two ends of a digest, like c41a…2e9b. The list of replays has room for no more.
 export function digestEnds(digest: string): string {
   const hex = digest.includes(':') ? digest.slice(digest.indexOf(':') + 1) : digest
   return hex.length > 8 ? `${hex.slice(0, 4)}…${hex.slice(-4)}` : hex
+}
+
+// A digest with its two ends only, like sha256:c41a…2e9b. That is enough to tell two builds apart.
+export function shortDigest(digest: string): string {
+  const colon = digest.indexOf(':')
+  return colon < 0 ? digestEnds(digest) : `${digest.slice(0, colon + 1)}${digestEnds(digest)}`
 }
 
 // The first letters of the first and the last word of a name, like AT for Alex Tan.

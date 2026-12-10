@@ -1,5 +1,53 @@
 import { describe, expect, it } from 'vitest'
-import { digestEnds, initials, percent, shortRange, shortTime, verdictWord } from './format.ts'
+import {
+  digestEnds,
+  fullTime,
+  hourCount,
+  initials,
+  percent,
+  rangeTime,
+  shortDigest,
+  shortRange,
+  shortTime,
+  verdictWord,
+} from './format.ts'
+
+describe('rangeTime', () => {
+  it('shows a time of a time range with its year, as it is', () => {
+    expect(rangeTime('2026-12-01T00:00')).toBe('1 Dec 2026, 00:00')
+    expect(rangeTime('2026-09-30T23:00')).toBe('30 Sep 2026, 23:00')
+  })
+})
+
+describe('hourCount', () => {
+  it('says hour for one and hours for the rest', () => {
+    expect(hourCount(1)).toBe('1 hour')
+    expect(hourCount(24)).toBe('24 hours')
+    expect(hourCount(0)).toBe('0 hours')
+  })
+})
+
+describe('fullTime', () => {
+  it('shows an instant with its year in the named time zone', () => {
+    expect(fullTime('2026-12-10T08:42:00Z', 'UTC')).toBe('10 Dec 2026, 08:42')
+    expect(fullTime('2026-12-31T20:30:00Z', 'Asia/Bangkok')).toBe('1 Jan 2027, 03:30')
+  })
+
+  it('uses the time zone of the reader when none is named', () => {
+    // The specs run in UTC: see vite.config.ts.
+    expect(fullTime('2026-12-02T08:40:00Z')).toBe('2 Dec 2026, 08:40')
+  })
+})
+
+describe('shortDigest', () => {
+  it('keeps the name of the hash and the two ends of the digest', () => {
+    expect(shortDigest(`sha256:c41a${'0'.repeat(56)}2e9b`)).toBe('sha256:c41a…2e9b')
+  })
+
+  it('cuts a digest without the name of its hash the same way', () => {
+    expect(shortDigest(`c41a${'0'.repeat(56)}2e9b`)).toBe('c41a…2e9b')
+  })
+})
 
 describe('shortRange', () => {
   it('shows both ends of a time range without the year', () => {

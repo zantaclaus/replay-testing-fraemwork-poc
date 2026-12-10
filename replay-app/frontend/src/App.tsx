@@ -26,14 +26,7 @@ export default function App() {
     <Routes>
       <Route element={<Shell active="replays" />}>
         <Route path="/" element={<ReplaysPage />} />
-        <Route
-          path="/new"
-          element={
-            <Plain>
-              <NewReplayPage />
-            </Plain>
-          }
-        />
+        <Route path="/new" element={<NewReplayPage />} />
         <Route
           path="/replays/:id"
           element={

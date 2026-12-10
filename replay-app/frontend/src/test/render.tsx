@@ -14,15 +14,21 @@ export function renderInApp(element: ReactElement, path = '/') {
   )
 }
 
-// Stands in for the App: each path of the API gets the JSON that is given here.
-// A path can also get a failure: a status and the message of the App.
-export function stubApi(answers: Record<string, unknown | { status: number; message: string }>) {
-  const fetched = vi.fn(async (input: RequestInfo | URL) => {
-    const path = new URL(String(input), 'http://app.test').pathname
-    if (!Object.hasOwn(answers, path)) {
-      return Response.json({ message: `There is nothing at ${path}.` }, { status: 404 })
+// What the stand-in for the App answers at one path: JSON, or a failure with a status and the message of the App.
+// A function gets the address and the request, and gives one of the two. That is for an answer that depends on
+// the question, like the task handlers of the image that is asked for.
+type Failure = { status: number; message: string }
+type Answer = unknown | Failure | ((url: URL, init: RequestInit | undefined) => unknown | Failure)
+
+// Stands in for the App: each path of the API gets the answer that is given here.
+export function stubApi(answers: Record<string, Answer>) {
+  const fetched = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://app.test')
+    if (!Object.hasOwn(answers, url.pathname)) {
+      return Response.json({ message: `There is nothing at ${url.pathname}.` }, { status: 404 })
     }
-    const answer = answers[path]
+    const given = answers[url.pathname]
+    const answer: unknown = typeof given === 'function' ? given(url, init) : given
     if (isFailure(answer)) return Response.json({ message: answer.message }, { status: answer.status })
     return Response.json(answer)
   })
@@ -30,6 +36,6 @@ export function stubApi(answers: Record<string, unknown | { status: number; mess
   return fetched
 }
 
-function isFailure(answer: unknown): answer is { status: number; message: string } {
+function isFailure(answer: unknown): answer is Failure {
   return typeof answer === 'object' && answer !== null && 'status' in answer && 'message' in answer
 }

@@ -1,7 +1,8 @@
-import type { Replay, Settings } from '../api.ts'
+import type { Handlers, Image, Replay, ReplayStatus, Settings } from '../api.ts'
 
 // The sample data of the design, as the App's API would give it. All of it is made up.
 // The replays are the seven rows of the frame "Replays" (Main.dc.html of the design files).
+// The images are the five rows of the frame "New replay" (NewReplay.dc.html).
 
 export const sampleSettings: Settings = {
   zone: 'UTC',
@@ -9,16 +10,53 @@ export const sampleSettings: Settings = {
   user: { name: 'Alex Tan' },
 }
 
+// The time of the frames: 10 Dec 2026, 10:15. The frame "New replay" starts its new replay then.
+export const sampleNow = '2026-12-10T10:15:00Z'
+
 // A digest of the design shows its two ends only, like c41a…2e9b. The middle is filled with zeros.
-function image(tag: string, start: string, end: string): Replay['image'] {
-  return { repository: 'backend/task-service', tag, digest: `sha256:${start}${'0'.repeat(56)}${end}` }
+function pushed(repository: string, tag: string, pushedAt: string, start: string, end: string): Image {
+  return {
+    reference: `${repository}:${tag}`,
+    repository,
+    tag,
+    digest: `sha256:${start}${'0'.repeat(56)}${end}`,
+    pushedAt,
+  }
+}
+
+// The newest image first, as the App lists them.
+export const sampleImages: Image[] = [
+  pushed('backend/task-service', 'main-7d3c0e5', '2026-12-10T08:42:00Z', 'c41a', '2e9b'),
+  pushed('backend/task-service', 'main-a83d0e2', '2026-12-09T14:05:00Z', '41c0', '9a7e'),
+  pushed('backend/notify-service', 'main-5e81c2a', '2026-12-08T13:30:00Z', 'd93b', '4c10'),
+  pushed('backend/task-service', 'main-1c7b5f9', '2026-12-05T11:20:00Z', 'e58d', '07b2'),
+  pushed('backend/task-service', 'main-4f2a91c', '2026-12-02T08:40:00Z', '7b1e', 'c93d'),
+]
+
+// Every image of the task service has the same three task handlers. The notify service has none.
+export const sampleTaskHandlers = ['order-pricing', 'address-check', 'invoice-reminder']
+
+export function sampleHandlers(reference: string): Handlers {
+  const found = sampleImages.find((image) => image.reference === reference)
+  if (found === undefined) throw new Error(`the sample data has no image ${reference}`)
+  return {
+    image: found.reference,
+    digest: found.digest,
+    handlers: found.repository === 'backend/task-service' ? sampleTaskHandlers : [],
+  }
+}
+
+function image(tag: string): Replay['image'] {
+  const found = sampleImages.find((sample) => sample.tag === tag)
+  if (found === undefined) throw new Error(`the sample data has no image with the tag ${tag}`)
+  return { repository: found.repository, tag: found.tag, digest: found.digest }
 }
 
 const images = {
-  'main-7d3c0e5': image('main-7d3c0e5', 'c41a', '2e9b'),
-  'main-a83d0e2': image('main-a83d0e2', '41c0', '9a7e'),
-  'main-1c7b5f9': image('main-1c7b5f9', 'e58d', '07b2'),
-  'main-4f2a91c': image('main-4f2a91c', '7b1e', 'c93d'),
+  'main-7d3c0e5': image('main-7d3c0e5'),
+  'main-a83d0e2': image('main-a83d0e2'),
+  'main-1c7b5f9': image('main-1c7b5f9'),
+  'main-4f2a91c': image('main-4f2a91c'),
 }
 
 // What a replay has before it leaves the queue.
@@ -134,3 +172,13 @@ export const sampleReplays: Replay[] = [
     totals: { runs: 120000, match: 118240, expected: 1310, mismatch: 402, couldnt: 48 },
   },
 ]
+
+// What the App answers for one replay of the list. The page New replay reads only the replay itself from it.
+export function sampleStatus(id: string): ReplayStatus {
+  const replay = sampleReplays.find((sample) => sample.id === id)
+  if (replay === undefined) throw new Error(`the sample data has no replay ${id}`)
+  return { replay, ahead: null, progress: null, report: null }
+}
+
+// The replay that the frame "New replay, from Replay again" starts from.
+export const sampleAgainId = '20261202-091500-3fa2'

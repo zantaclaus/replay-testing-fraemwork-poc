@@ -1,0 +1,89 @@
+/* What the parts of a form share: a text field, and a choice that is drawn in place of a radio button. */
+
+.field {
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.field:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+/* One choice of a single-choice list. The whole box is the label of its radio button. */
+.option {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  cursor: pointer;
+}
+
+.option:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.picked {
+  border-color: var(--blue);
+  background: var(--selected-fill);
+}
+
+/* The real radio button. The keyboard and a screen reader use it. The eye sees the mark that is drawn for it. */
+.radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+.mark {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--border);
+  border-radius: 50%;
+}
+
+.markPicked {
+  border-color: var(--blue);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+
+/* Text that only a screen reader reads: the name of a field that shows no label. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* One quiet line in place of a list: the list is loading, it is empty, or the App could not give it. */
+.note {
+  margin: 0;
+  color: var(--ink-label);
+  font-size: 14px;
+}
+
+.failure {
+  color: var(--failed-text);
+}

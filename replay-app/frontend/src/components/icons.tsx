@@ -50,6 +50,86 @@ export function PlusIcon({ size }: { size: number }) {
   )
 }
 
+// An arrow head to the left: back to the page before.
+export function BackIcon({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M10 3.5L5.5 8l4.5 4.5" />
+    </svg>
+  )
+}
+
+// A magnifying glass: the sign of a search box.
+export function SearchIcon({ size, className }: { size: number; className?: string }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      aria-hidden
+    >
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5L14 14" />
+    </svg>
+  )
+}
+
+// A box with a line: there is nothing to pick from.
+export function NothingIcon({ size, className }: { size: number; className?: string }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="M5 8h6" />
+    </svg>
+  )
+}
+
+// "i" in a circle: a note to read before you go on.
+export function InfoIcon({ size, className }: { size: number; className?: string }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      aria-hidden
+    >
+      <circle cx="8" cy="8" r="6.2" />
+      <path d="M8 7.4v3.8M8 4.9v.01" />
+    </svg>
+  )
+}
+
 // "!" in a circle: the sign of the state Failed.
 export function FailedIcon({ size }: { size: number }) {
   return (

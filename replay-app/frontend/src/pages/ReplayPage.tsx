@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { getReplay, hasEnded } from '../api.ts'
 import type { Counts, Progress, Report } from '../api.ts'
 import {
@@ -151,6 +151,9 @@ export default function ReplayPage() {
       <h1>Replay {replay.id}</h1>
       <p>
         State: <strong className={`state ${replay.state}`}>{stateWords[replay.state]}</strong>
+      </p>
+      <p>
+        <Link to={`/new?again=${encodeURIComponent(replay.id)}`}>Replay again</Link>
       </p>
       <dl>
         <dt>Task handler</dt>
