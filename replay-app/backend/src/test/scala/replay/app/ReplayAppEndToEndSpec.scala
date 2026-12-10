@@ -1,5 +1,6 @@
 package replay.app
 
+import io.circe.DecodingFailure
 import io.circe.Json
 import io.circe.parser.parse
 import java.net.URI
@@ -18,7 +19,7 @@ import org.scalatest.time.Span
 import org.scalatest.wordspec.AnyWordSpec
 import replay.app.config.AppConfig
 
-// The whole App with nothing replaced: a real replay of the demo image, started and followed over HTTP.
+// The whole App with nothing replaced: a real replay of a demo image, started and followed over HTTP.
 // The framework runs in child JVMs, and the recorded runs are made up by its stand-in warehouse.
 // Gradle builds the two folders that this needs, and names them in system properties (see build.gradle.kts).
 class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
@@ -47,7 +48,7 @@ class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
     parse(response.body()).fold(problem => fail(s"not JSON: ${response.body()} ($problem)"), identity)
 
   "The Replay App" should {
-    "replay a task handler of the demo image from Start to the report" in TestData.withFolder { home =>
+    "replay a task handler of a demo image from Start to the report" in TestData.withFolder { home =>
       val config = AppConfig(
         host = "127.0.0.1",
         port = 0,
@@ -64,13 +65,27 @@ class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
       )
       val app = ReplayApp.start(config = config, environment = Map.empty).fold(problem => fail(problem), identity)
       try {
+        // The three demo images, the newest first. The two builds of the task service have a digest each.
+        val images = json(get(app.port, "/api/images")).asArray.getOrElse(Vector.empty)
+        images.map(_.hcursor.get[String]("reference")) shouldBe Vector(
+          Right("demo/task-service:demo-2"),
+          Right("demo/notify-service:demo-1"),
+          Right("demo/task-service:demo-1")
+        )
+        images.map(_.hcursor.get[String]("pushedAt")) shouldBe Vector(
+          Right("2026-12-09T14:05:00Z"),
+          Right("2026-12-05T11:20:00Z"),
+          Right("2026-12-02T08:40:00Z")
+        )
+        images.map(_.hcursor.get[String]("digest")).distinct.size shouldBe 3
+
         // The App finds the task handler by itself: it is the adapter in the jar of the image.
-        val image = json(get(app.port, "/api/images")).hcursor.downArray.get[String]("reference")
-        image shouldBe Right("demo/task-service:demo-1")
-        json(get(app.port, "/api/handlers?image=demo/task-service:demo-1")).hcursor.get[Vector[String]](
-          "handlers"
-        ) shouldBe
-          Right(Vector("fixture"))
+        // The image of the notify service holds no adapter, so it has no task handler.
+        def handlers(image: String): Either[DecodingFailure, Vector[String]] =
+          json(get(app.port, s"/api/handlers?image=$image")).hcursor.get[Vector[String]]("handlers")
+        handlers("demo/task-service:demo-1") shouldBe Right(Vector("fixture"))
+        handlers("demo/task-service:demo-2") shouldBe Right(Vector("fixture"))
+        handlers("demo/notify-service:demo-1") shouldBe Right(Vector.empty)
 
         val started = client.send(
           HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:${app.port}/api/replays"))
