@@ -1,4 +1,5 @@
 import type { Verdict } from '../api.ts'
+import type { SignOffMark } from '../report.ts'
 
 // The icons of the design, as SVG line icons. Each one is drawn on a 16 by 16 grid.
 // An icon is decoration unless it gets a label: then a screen reader reads the label.
@@ -245,6 +246,87 @@ export function VerdictIcon({ verdict, size, label, className }: IconProps & { v
         <svg {...common} strokeWidth={2} strokeLinejoin="round">
           <path d="M8 2.2l6.3 11.3H1.7z" />
           <path d="M8 6.8v2.8M8 11.6v.01" />
+        </svg>
+      )
+  }
+}
+
+// Three layers: all recorded runs.
+export function RunsIcon({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M8 2l6 3-6 3-6-3z" />
+      <path d="M2 8l6 3 6-3" />
+      <path d="M2 11l6 3 6-3" />
+    </svg>
+  )
+}
+
+// An arrow head that points down: the row opens. The row turns it when it is open.
+export function ChevronIcon({ size, className }: { size: number; className?: string }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M4 6l4 4 4-4" />
+    </svg>
+  )
+}
+
+// The mark of a fact of the sign-off: a check mark for good, a cross for bad, a triangle for a warning,
+// and an "i" for a note. Each has its own shape, so colour is not the only sign.
+export function SignOffIcon({ mark, size }: { mark: SignOffMark; size: number }) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeLinecap: 'round',
+    'aria-hidden': true,
+  } as const
+  switch (mark) {
+    case 'ok':
+      return (
+        <svg {...common} strokeWidth={2.4} strokeLinejoin="round">
+          <path d="M3 8.5l3.2 3.2L13 4.8" />
+        </svg>
+      )
+    case 'bad':
+      return (
+        <svg {...common} strokeWidth={2.4}>
+          <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+        </svg>
+      )
+    case 'warn':
+      return (
+        <svg {...common} strokeWidth={2.2} strokeLinejoin="round">
+          <path d="M8 2.2l6.3 11.3H1.7z" />
+          <path d="M8 6.8v2.8" />
+        </svg>
+      )
+    case 'info':
+      return (
+        <svg {...common} strokeWidth={2.2}>
+          <path d="M8 7.4v4M8 4.6v.01" />
         </svg>
       )
   }

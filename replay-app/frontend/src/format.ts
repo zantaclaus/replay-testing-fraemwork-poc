@@ -40,6 +40,26 @@ export function count(value: number): string {
   return value.toLocaleString('en-US')
 }
 
+// A count with its word, like 1 run or 1,310 runs.
+export function plural(value: number, word: string): string {
+  return `${count(value)} ${value === 1 ? word : `${word}s`}`
+}
+
+// A large count in short, like 120K or 1.50M. A count under 100,000 is written in full.
+export function compact(value: number): string {
+  // 999,500 is the first count that would read 1000K.
+  if (value >= 999_500) return `${(value / 1e6).toFixed(2)}M`
+  if (value >= 100_000) return `${(value / 1e3).toFixed(0)}K`
+  return count(value)
+}
+
+// How long something took, like 56.9 s, 17.0 min or 1.2 h.
+export function duration(ms: number): string {
+  if (ms >= 3_600_000) return `${(ms / 3_600_000).toFixed(1)} h`
+  if (ms >= 90_000) return `${(ms / 60_000).toFixed(1)} min`
+  return `${(ms / 1000).toFixed(1)} s`
+}
+
 // The share of a part, like 98.54%. A share under 0.1% gets one more digit, like 0.039%,
 // so that a few runs among many still show.
 export function share(part: number, whole: number): string {
@@ -100,9 +120,19 @@ export function fullTime(instant: string, timeZone?: string): string {
   return `${day} ${year}, ${clock}`
 }
 
-// An hour as the framework writes it, like 2026120100.
+// An hour as the framework writes it, like 2026120100. It belongs to the production zone, and is shown as it is.
 export function hourKey(key: string): string {
   return rangeTime(`${key.slice(0, 4)}-${key.slice(4, 6)}-${key.slice(6, 8)}T${key.slice(8, 10)}:00`)
+}
+
+// The time of day of such an hour, like 00:00.
+export function hourClock(key: string): string {
+  return `${key.slice(8, 10)}:00`
+}
+
+// The day of such an hour, like 1 Dec.
+export function hourDay(key: string): string {
+  return `${Number(key.slice(6, 8))} ${months[Number(key.slice(4, 6)) - 1]}`
 }
 
 // How long a time range is, like 1 hour or 24 hours.

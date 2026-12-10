@@ -4,6 +4,7 @@ import { hasEnded, refreshMs } from '../api.ts'
 import type { Replay } from '../api.ts'
 import { copyText } from '../clipboard.ts'
 import { fullTime, hourCount, rangeTime, shortDigest } from '../format.ts'
+import type { TabKey } from '../report.ts'
 import { LinkIcon, LogoIcon } from './icons.tsx'
 import styles from './ReplayHeader.module.css'
 import StateBadge from './StateBadge.tsx'
@@ -23,7 +24,8 @@ export function ReplayBreadcrumb({ id }: { id: string }) {
 }
 
 // Copies the address of the page of a replay, and says so for a moment.
-function CopyLinkButton({ id }: { id: string }) {
+// The address keeps the open tab of the report, so that a colleague lands on the same tab.
+function CopyLinkButton({ id, tab }: { id: string; tab: TabKey | null }) {
   // null: nothing to tell. true: the address is on the clipboard. false: the browser did not copy it.
   const [copied, setCopied] = useState<boolean | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -38,8 +40,9 @@ function CopyLinkButton({ id }: { id: string }) {
 
   async function copy() {
     // The whole address, so that the link opens for a colleague who pastes it.
-    const address = new URL(`/replays/${encodeURIComponent(id)}`, window.location.origin).href
-    const done = await copyText(address)
+    const address = new URL(`/replays/${encodeURIComponent(id)}`, window.location.origin)
+    if (tab !== null && tab !== 'overview') address.searchParams.set('tab', tab)
+    const done = await copyText(address.href)
     if (!shown.current) return
     setCopied(done)
     clearTimeout(timer.current)
@@ -55,7 +58,8 @@ function CopyLinkButton({ id }: { id: string }) {
 }
 
 // The top of the page of one replay: its id and state, the two buttons, and what was asked for.
-export default function ReplayHeader({ replay }: { replay: Replay }) {
+// `tab` is the open tab of the report, when the page shows a report.
+export default function ReplayHeader({ replay, tab }: { replay: Replay; tab: TabKey | null }) {
   return (
     <section data-component="ReplayHeader" className={styles.header}>
       <ReplayBreadcrumb id={replay.id} />
@@ -66,7 +70,7 @@ export default function ReplayHeader({ replay }: { replay: Replay }) {
           {!hasEnded(replay.state) && <span className={styles.updates}>{`Updates every ${refreshMs / 1000} s`}</span>}
         </div>
         <div className={styles.actions}>
-          <CopyLinkButton id={replay.id} />
+          <CopyLinkButton id={replay.id} tab={tab} />
           <Link to={`/new?again=${encodeURIComponent(replay.id)}`} className={`${styles.button} ${styles.again}`}>
             <LogoIcon size={15} strokeWidth={1.8} />
             Replay again

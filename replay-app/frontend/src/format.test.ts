@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
+  compact,
   digestEnds,
+  duration,
   fullTime,
+  hourClock,
   hourCount,
+  hourDay,
+  hourKey,
   initials,
   percent,
+  plural,
   rangeTime,
   share,
   shortDigest,
@@ -148,5 +154,73 @@ describe('verdictWord', () => {
   it('shows a name that it does not know as it is', () => {
     expect(verdictWord('skipped')).toBe('skipped')
     expect(verdictWord('constructor')).toBe('constructor')
+  })
+})
+
+describe('plural', () => {
+  it('says the word as it is for one, and with an s for the rest', () => {
+    expect(plural(1, 'run')).toBe('1 run')
+    expect(plural(0, 'run')).toBe('0 runs')
+    expect(plural(2, 'group')).toBe('2 groups')
+  })
+
+  it('writes a large count with commas', () => {
+    expect(plural(120000, 'run')).toBe('120,000 runs')
+  })
+})
+
+describe('compact', () => {
+  it('writes a count under 100,000 in full', () => {
+    expect(compact(0)).toBe('0')
+    expect(compact(64812)).toBe('64,812')
+    expect(compact(99999)).toBe('99,999')
+  })
+
+  it('writes a count from 100,000 in thousands', () => {
+    expect(compact(100000)).toBe('100K')
+    expect(compact(120000)).toBe('120K')
+    expect(compact(999499)).toBe('999K')
+  })
+
+  it('writes a count that would read 1000K in millions', () => {
+    expect(compact(999500)).toBe('1.00M')
+    expect(compact(1500000)).toBe('1.50M')
+    expect(compact(12345678)).toBe('12.35M')
+  })
+})
+
+describe('duration', () => {
+  it('writes a time under 90 seconds in seconds', () => {
+    expect(duration(56900)).toBe('56.9 s')
+    expect(duration(89999)).toBe('90.0 s')
+    expect(duration(400)).toBe('0.4 s')
+  })
+
+  it('writes a time from 90 seconds in minutes', () => {
+    expect(duration(90000)).toBe('1.5 min')
+    expect(duration(1020000)).toBe('17.0 min')
+    expect(duration(1403600)).toBe('23.4 min')
+  })
+
+  it('writes a time from one hour in hours', () => {
+    expect(duration(3600000)).toBe('1.0 h')
+    expect(duration(9000000)).toBe('2.5 h')
+  })
+})
+
+describe('an hour as the framework writes it', () => {
+  it('is shown with its day and its year', () => {
+    expect(hourKey('2026120100')).toBe('1 Dec 2026, 00:00')
+    expect(hourKey('2026093023')).toBe('30 Sep 2026, 23:00')
+  })
+
+  it('gives its time of day', () => {
+    expect(hourClock('2026120100')).toBe('00:00')
+    expect(hourClock('2026120114')).toBe('14:00')
+  })
+
+  it('gives its day, also when the key is a day only', () => {
+    expect(hourDay('2026120114')).toBe('1 Dec')
+    expect(hourDay('20260930')).toBe('30 Sep')
   })
 })

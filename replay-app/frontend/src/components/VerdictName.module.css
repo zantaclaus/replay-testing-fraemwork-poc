@@ -1,0 +1,21 @@
+.name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.match {
+  color: var(--match-text);
+}
+
+.expected {
+  color: var(--expected-text);
+}
+
+.mismatch {
+  color: var(--mismatch-text);
+}
+
+.couldnt {
+  color: var(--couldnt-text);
+}

@@ -1,0 +1,68 @@
+.list {
+  padding: 20px;
+}
+
+/* Two class names, so that this rule wins over the shared rule of a card title. */
+.list .title {
+  margin-bottom: 14px;
+}
+
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  gap: 10px;
+}
+
+.mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+.ok {
+  background: var(--match-fill);
+  color: var(--match-text);
+}
+
+.bad {
+  background: var(--mismatch-fill);
+  color: var(--mismatch-text);
+}
+
+.warn {
+  background: var(--couldnt-fill);
+  color: var(--couldnt-text);
+}
+
+.info {
+  background: var(--expected-fill);
+  color: var(--expected-text);
+}
+
+/* A long line, like the ids of many rules, breaks inside the card. */
+.text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fact {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.detail {
+  color: var(--ink-label);
+  font-size: 13px;
+}

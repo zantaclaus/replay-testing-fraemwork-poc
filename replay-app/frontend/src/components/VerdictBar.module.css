@@ -1,0 +1,40 @@
+.bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  margin: 0 20px 18px;
+}
+
+/* Only the two ends of the bar are round. */
+.bar span:first-child {
+  border-radius: 3px 0 0 3px;
+}
+
+.bar span:last-child {
+  border-radius: 0 3px 3px 0;
+}
+
+.bar span:only-child {
+  border-radius: 3px;
+}
+
+/* The piece that takes the room that the other pieces leave. */
+.rest {
+  flex: 1;
+}
+
+.match {
+  background: var(--match);
+}
+
+.expected {
+  background: var(--expected);
+}
+
+.mismatch {
+  background: var(--mismatch);
+}
+
+.couldnt {
+  background: var(--couldnt);
+}

@@ -64,6 +64,9 @@ final class HttpServer(config: AppConfig, service: ReplayService, blocking: Exec
     Endpoints.replay.serverLogic { id =>
       work(service.status(id).map(found => status(status = found, zone = config.productionZone)))
     },
+    Endpoints.report.serverLogic { id =>
+      work(service.report(id).map(found => report(report = found, id = id)))
+    },
     Endpoints.reportPage.serverLogic { id =>
       work(service.reportPage(id).map(page => Files.readString(page, StandardCharsets.UTF_8)))
     }

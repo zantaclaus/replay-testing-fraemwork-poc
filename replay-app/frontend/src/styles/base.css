@@ -10,7 +10,7 @@
   /* Lines */
   --border: #e7e5e4; /* card and table borders, the line under the top bar */
   --row-line: #efedea; /* lines between table rows */
-  --input-border: #d6d3d1;
+  --input-border: #d6d3d1; /* also the base line of a chart, and a count on a dark chip */
 
   /* Text */
   --ink: #1c1917; /* text, primary button, logo tile, active tab underline */
@@ -97,4 +97,28 @@ body {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 12px;
+}
+
+/* The title of a card of the report. */
+.card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* A button that reads as a link: it opens another tab of the report. */
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-label);
+  font-family: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  color: var(--ink);
 }

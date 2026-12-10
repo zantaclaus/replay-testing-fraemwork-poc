@@ -1,0 +1,127 @@
+.chart {
+  padding: 20px;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sub {
+  margin-top: 2px;
+  color: var(--ink-label);
+  font-size: 13px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 14px 0 10px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+/* The value axis at the left, the bars and their labels at the right. */
+.body {
+  display: flex;
+  gap: 8px;
+}
+
+.axis {
+  position: relative;
+  flex: none;
+  width: 28px;
+  color: var(--ink-label);
+  font-size: 11px;
+  text-align: right;
+}
+
+.axis span {
+  position: absolute;
+  right: 0;
+}
+
+.plotColumn {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A line for each value of the axis, and a darker base line. */
+.plot {
+  position: relative;
+  border-bottom: 1px solid var(--input-border);
+  background-image: linear-gradient(var(--row-line) 1px, transparent 1px);
+}
+
+.bars {
+  position: absolute;
+  inset: 0;
+  display: grid;
+}
+
+/* The room of one bar, as tall as the chart: the pointer reads the bar anywhere in it. */
+.column {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.column:hover {
+  background: rgb(28 25 23 / 0.04);
+}
+
+/* A time range of a few hours has wide columns. A bar does not grow with them. */
+.part {
+  flex: none;
+  width: 100%;
+  max-width: 40px;
+}
+
+.end {
+  border-radius: 2px 2px 0 0;
+}
+
+.mismatch {
+  background: var(--mismatch);
+}
+
+.couldnt {
+  background: var(--couldnt);
+}
+
+.expected {
+  background: var(--expected);
+}
+
+.labels {
+  display: grid;
+  margin-top: 6px;
+  color: var(--ink-label);
+  font-size: 11px;
+}
+
+/* The day under the time of day, in a time range of more than one day. */
+.day {
+  display: block;
+}
+
+.none {
+  margin: 0;
+  padding: 24px 0 8px;
+  color: var(--ink-label);
+  font-size: 14px;
+}

@@ -14,6 +14,7 @@ import replay.app.model.ImageRef
 import replay.app.model.Replay
 import replay.app.model.ReplayWindow
 import replay.app.model.VerdictCounts
+import replay.app.run.FrameworkReport
 import replay.app.run.ReportCoverage
 import replay.app.run.ReportGroup
 import replay.app.service.HoursSoFar
@@ -107,27 +108,108 @@ final case class ProgressView(
     soFar: CountsView
 )
 
+// One difference of the first run of a group. `recorded` and `replayed` are what the framework printed:
+// a value for a field on the allowlist of the adapter, and a type like string(20) for every other field.
+final case class DifferenceView(
+    scope: String,
+    path: String,
+    kind: String,
+    recorded: Option[String],
+    replayed: Option[String],
+    ruleId: Option[String]
+)
+
+// The runs that share a verdict and a reason. `firstHour` and `lastHour` are hours like 2026120100.
 final case class GroupView(
     verdict: String,
     reasonKind: String,
     reason: String,
     runs: Long,
-    share: Double,
     firstHour: String,
-    lastHour: String
+    lastHour: String,
+    differences: Vector[DifferenceView],
+    runIds: Vector[String]
+)
+
+final case class RuleView(
+    id: String,
+    kind: String,
+    status: String,
+    pattern: String,
+    reason: String,
+    hits: Long,
+    proposedHits: Long
+)
+
+// One hour of the time range. `syncMs` is the time of its pull, when the hour was pulled for this replay.
+final case class HourView(
+    hour: String,
+    done: Boolean,
+    failure: Option[String],
+    counts: CountsView,
+    syncMs: Long,
+    replayMs: Long,
+    rawBytes: Long,
+    packBytes: Long,
+    peakHeapMb: Long
+)
+
+final case class GapView(
+    className: String,
+    sourceFile: String,
+    line: Int,
+    kind: String
+)
+
+final case class SourceFileView(
+    path: String,
+    covered: Vector[Int],
+    partlyRun: Vector[Int],
+    neverRun: Vector[Int],
+    source: Vector[String]
 )
 
 final case class CoverageView(
     verdict: String,
     why: Vector[String],
     measured: Boolean,
+    classes: Int,
     lines: Int,
-    coveredLines: Int
+    coveredLines: Int,
+    gapCount: Int,
+    gaps: Vector[GapView],
+    files: Vector[SourceFileView]
 )
 
+final case class PointView(
+    t: Double,
+    v: Double
+)
+
+final case class SeriesView(
+    key: String,
+    title: String,
+    unit: String,
+    peak: Double,
+    points: Vector[PointView]
+)
+
+final case class TimingsView(
+    wallMs: Long,
+    syncMs: Long,
+    replayMs: Long
+)
+
+// The report of a replay that is done. `page` is where the same report is served as the page of the framework.
 final case class ReportView(
+    totals: CountsView,
     groups: Vector[GroupView],
+    rules: Vector[RuleView],
+    hours: Vector[HourView],
     coverage: CoverageView,
+    resources: Vector[SeriesView],
+    timings: TimingsView,
+    settings: Map[String, String],
     page: String
 )
 
@@ -138,15 +220,14 @@ final case class QueueView(
     busy: Int
 )
 
-// What the page of one replay asks for every few seconds. `queue` is set while the replay waits,
-// `progress` while it runs, and `report` once it is done. `failedPartWay` is set once it has failed:
-// false when it stopped before the first run, true when it stopped after the replay of an hour had started.
+// What the page of one replay asks for every few seconds. `queue` is set while the replay waits and
+// `progress` while it runs. `failedPartWay` is set once it has failed: false when it stopped before the first run,
+// true when it stopped after the replay of an hour had started. A replay that is done has a report of its own.
 final case class ReplayStatusView(
     replay: ReplayView,
     queue: Option[QueueView],
     progress: Option[ProgressView],
-    failedPartWay: Option[Boolean],
-    report: Option[ReportView]
+    failedPartWay: Option[Boolean]
 )
 
 object Views {
@@ -162,10 +243,18 @@ object Views {
   implicit val replayCodec: Codec[ReplayView] = deriveCodec
   implicit val queueCodec: Codec[QueueView] = deriveCodec
   implicit val progressCodec: Codec[ProgressView] = deriveCodec
-  implicit val groupCodec: Codec[GroupView] = deriveCodec
-  implicit val coverageCodec: Codec[CoverageView] = deriveCodec
-  implicit val reportCodec: Codec[ReportView] = deriveCodec
   implicit val statusCodec: Codec[ReplayStatusView] = deriveCodec
+  implicit val differenceCodec: Codec[DifferenceView] = deriveCodec
+  implicit val groupCodec: Codec[GroupView] = deriveCodec
+  implicit val ruleCodec: Codec[RuleView] = deriveCodec
+  implicit val hourCodec: Codec[HourView] = deriveCodec
+  implicit val gapCodec: Codec[GapView] = deriveCodec
+  implicit val sourceFileCodec: Codec[SourceFileView] = deriveCodec
+  implicit val coverageCodec: Codec[CoverageView] = deriveCodec
+  implicit val pointCodec: Codec[PointView] = deriveCodec
+  implicit val seriesCodec: Codec[SeriesView] = deriveCodec
+  implicit val timingsCodec: Codec[TimingsView] = deriveCodec
+  implicit val reportCodec: Codec[ReportView] = deriveCodec
 
   // The shape of an error is needed outside the endpoint descriptions too, so it is spelled out here.
   implicit val errorSchema: Schema[ErrorView] = Schema.derived
@@ -216,17 +305,57 @@ object Views {
       queue =
         status.queue.map(place => QueueView(position = place.position, workers = place.workers, busy = place.busy)),
       progress = status.progress.map(progress),
-      failedPartWay = status.failedPartWay,
-      report = status.report.map { report =>
-        ReportView(
-          groups = report.groups.map(group),
-          coverage = coverage(report.coverage),
-          page = reportPagePath(status.replay.id)
-        )
-      }
+      failedPartWay = status.failedPartWay
     )
 
-  // Where the full report of a replay is served.
+  def report(report: FrameworkReport, id: String): ReportView =
+    ReportView(
+      totals = counts(report.totals),
+      groups = report.groups.map(group),
+      rules = report.rules.map { rule =>
+        RuleView(
+          id = rule.id,
+          kind = rule.kind,
+          status = rule.status,
+          pattern = rule.pattern,
+          reason = rule.reason,
+          hits = rule.hits,
+          proposedHits = rule.proposedHits
+        )
+      },
+      hours = report.hours.map { hour =>
+        HourView(
+          hour = hour.hour,
+          done = hour.done,
+          failure = hour.failure,
+          counts = counts(hour.counts),
+          syncMs = hour.syncMs,
+          replayMs = hour.replayMs,
+          rawBytes = hour.rawBytes,
+          packBytes = hour.packBytes,
+          peakHeapMb = hour.peakHeapMb
+        )
+      },
+      coverage = coverage(report.coverage),
+      resources = report.resources.map { series =>
+        SeriesView(
+          key = series.key,
+          title = series.title,
+          unit = series.unit,
+          peak = series.peak,
+          points = series.points.map(point => PointView(t = point.t, v = point.v))
+        )
+      },
+      timings = TimingsView(
+        wallMs = report.timings.wallMs,
+        syncMs = report.timings.syncMs,
+        replayMs = report.timings.replayMs
+      ),
+      settings = report.settings,
+      page = reportPagePath(id)
+    )
+
+  // Where the page that the framework wrote for a replay is served.
   def reportPagePath(id: String): String = s"/api/replays/$id/report.html"
 
   private def imageRef(ref: ImageRef): ImageRefView =
@@ -257,9 +386,19 @@ object Views {
       reasonKind = group.reasonKind,
       reason = group.reason,
       runs = group.runs,
-      share = group.share,
       firstHour = group.firstHour,
-      lastHour = group.lastHour
+      lastHour = group.lastHour,
+      differences = group.differences.map { difference =>
+        DifferenceView(
+          scope = difference.scope,
+          path = difference.path,
+          kind = difference.kind,
+          recorded = difference.recorded,
+          replayed = difference.replayed,
+          ruleId = difference.ruleId
+        )
+      },
+      runIds = group.runIds
     )
 
   private def coverage(coverage: ReportCoverage): CoverageView =
@@ -267,8 +406,22 @@ object Views {
       verdict = coverage.verdict,
       why = coverage.why,
       measured = coverage.measured,
+      classes = coverage.classes,
       lines = coverage.lines,
-      coveredLines = coverage.coveredLines
+      coveredLines = coverage.coveredLines,
+      gapCount = coverage.gapCount,
+      gaps = coverage.gaps.map { gap =>
+        GapView(className = gap.className, sourceFile = gap.sourceFile, line = gap.line, kind = gap.kind)
+      },
+      files = coverage.files.map { file =>
+        SourceFileView(
+          path = file.path,
+          covered = file.covered,
+          partlyRun = file.partlyRun,
+          neverRun = file.neverRun,
+          source = file.source
+        )
+      }
     )
 
   private def windowTime(time: LocalDateTime): String = time.format(WindowTime)

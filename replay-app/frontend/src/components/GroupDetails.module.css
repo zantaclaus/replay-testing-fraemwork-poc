@@ -1,0 +1,68 @@
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 20px 18px;
+}
+
+.title {
+  margin-bottom: 6px;
+  color: var(--ink-label);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.differences {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.7fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--row-line);
+  border-radius: 8px;
+  background: var(--quiet-fill);
+  font-size: 13px;
+}
+
+/* A row is only a group for a screen reader: its cells sit on the grid of the table. */
+.line {
+  display: contents;
+}
+
+/* A long path or value breaks inside its own column. */
+.line span {
+  overflow-wrap: anywhere;
+}
+
+.column {
+  color: var(--ink-label);
+  font-size: 11px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.rule {
+  color: var(--ink-secondary);
+}
+
+.why {
+  padding: 12px 14px;
+  border: 1px solid var(--row-line);
+  border-radius: 8px;
+  background: var(--quiet-fill);
+  font-size: 13px;
+}
+
+.ids {
+  max-height: 108px;
+  padding: 10px 14px;
+  overflow-y: auto;
+  border: 1px solid var(--row-line);
+  border-radius: 8px;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  /* A line breaks only where the list allows it: between two ids. */
+  white-space: nowrap;
+}

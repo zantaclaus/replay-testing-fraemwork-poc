@@ -1,0 +1,50 @@
+.list {
+  overflow: hidden;
+}
+
+/* The six columns need 860px. A page of 940px has that room. On a narrower page the rows keep their width,
+   and the list scrolls sideways. */
+@media (max-width: 940px) {
+  .scroll {
+    overflow-x: auto;
+  }
+
+  .rows {
+    min-width: 860px;
+  }
+}
+
+/* The same columns as a row of the list: see GroupRow. */
+.header {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) 80px 80px 150px 20px;
+  gap: 16px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  color: var(--ink-label);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* A long name of a zone breaks inside its own column. */
+.header span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.number {
+  text-align: right;
+}
+
+.none {
+  margin: 0;
+  padding: 24px 20px;
+  color: var(--ink-label);
+  font-size: 14px;
+}
+
+.footer {
+  padding: 12px 20px;
+  color: var(--ink-label);
+  font-size: 13px;
+}

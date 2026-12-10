@@ -170,7 +170,6 @@ class ReplayServiceSpec extends AnyWordSpec with Matchers {
       status.hoursSoFar shouldBe None
       status.progress shouldBe None
       status.failedPartWay shouldBe None
-      status.report shouldBe None
       // The first of the queue has position 1 while the worker is still busy.
       fixture.service.status(waiting.id).map(_.queue) shouldBe
         Right(Some(QueuePlace(position = 1, workers = 1, busy = 1)))
@@ -283,33 +282,128 @@ class ReplayServiceSpec extends AnyWordSpec with Matchers {
       )
     }
 
-    "show the report of a replay that is done, and where its full report is" in withFixture { fixture =>
+    "show a replay that is done with its counts, and without progress" in withFixture { fixture =>
       val replay = fixture.start()
       val totals = VerdictCounts(runs = 1500, matched = 1425, expected = 0, mismatch = 75, couldnt = 0)
       fixture.repository.markDone(id = replay.id, totals = totals, at = now)
-      // The same files that the framework leaves under the report folder of the replay.
-      TestData.write(
-        fixture.config.reportRoot(replay.id).resolve("20261210-164814-2a25/report.json"),
-        """{"session": "20261210-164814-2a25", "totals": {"runs": 1500, "verdicts": {"match": 1425, "mismatch": 75}},
-          |"groups": [], "coverage": {"verdict": "no verdict", "why": [], "measured": false, "lines": 0, "coveredLines": 0}}""".stripMargin
-      )
-      TestData.write(fixture.config.reportRoot(replay.id).resolve("20261210-164814-2a25/report.html"), "<html></html>")
 
       val status = fixture.service.status(replay.id).fold(failure => fail(failure.message), identity)
 
       status.replay.totals shouldBe Some(totals)
-      status.report.map(_.totals) shouldBe Some(totals)
+      status.queue shouldBe None
       status.hoursSoFar shouldBe None
       status.progress shouldBe None
+      status.failedPartWay shouldBe None
+    }
+  }
+
+  "ReplayService.report" should {
+    // A replay that ran from `now` for two minutes, with the files that the framework leaves under its report folder.
+    def done(fixture: Fixture, reportJson: String = TestData.reportJson(runs = 1500, mismatch = 75)): Replay = {
+      val replay = fixture.start()
+      fixture.repository.markPulling(id = replay.id, at = now, hoursPresent = 1)
+      fixture.repository.markDone(
+        id = replay.id,
+        totals = VerdictCounts(runs = 1500, matched = 1425, expected = 0, mismatch = 75, couldnt = 0),
+        at = now.plusSeconds(120)
+      )
+      TestData.write(fixture.config.reportRoot(replay.id).resolve("20261210-164814-2a25/report.json"), reportJson)
+      TestData.write(fixture.config.reportRoot(replay.id).resolve("20261210-164814-2a25/report.html"), "<html></html>")
+      replay
+    }
+
+    def pulled(fixture: Fixture, hour: String, syncMs: Long, at: Instant): Path =
+      TestData.write(
+        fixture.config.dataRoot.resolve(s"store/fixture/20261201/$hour/manifest.json"),
+        s"""{"runs": 500, "syncMs": $syncMs, "createdAt": "$at"}"""
+      )
+
+    "give the report of a replay that is done, and where the page of the framework is" in withFixture { fixture =>
+      val replay = done(fixture)
+
+      val report = fixture.service.report(replay.id).fold(failure => fail(failure.message), identity)
+
+      report.totals shouldBe VerdictCounts(runs = 1500, matched = 1425, expected = 0, mismatch = 75, couldnt = 0)
+      report.groups.map(group => group.reason -> group.runs) shouldBe Vector("state /total changed" -> 75L)
+      report.hours.map(_.hour) shouldBe Vector("2026120100", "2026120101", "2026120102")
       fixture.service.reportPage(replay.id) shouldBe
         Right(fixture.config.reportRoot(replay.id).resolve("20261210-164814-2a25/report.html"))
     }
 
-    "have no full report for a replay that is not done" in withFixture { fixture =>
-      val replay = fixture.start()
+    "count the time of a pull for the hours that were pulled for this replay" in withFixture { fixture =>
+      val replay = done(fixture)
+      // This hour was in the App before the replay started.
+      pulled(fixture = fixture, hour = "00", syncMs = 9000, at = now.minusSeconds(3600))
+      // These two were pulled while it ran. The framework itself reports no pull: it found them in its store.
+      pulled(fixture = fixture, hour = "01", syncMs = 2100, at = now.plusSeconds(5))
+      pulled(fixture = fixture, hour = "02", syncMs = 1900, at = now.plusSeconds(8))
 
-      fixture.service.reportPage(replay.id) shouldBe
-        Left(ServiceFailure.NotFound(s"The replay ${replay.id} has no report yet."))
+      val report = fixture.service.report(replay.id).fold(failure => fail(failure.message), identity)
+
+      report.hours.map(hour => hour.hour -> hour.syncMs) shouldBe
+        Vector("2026120100" -> 0L, "2026120101" -> 2100L, "2026120102" -> 1900L)
+      report.timings.syncMs shouldBe 4000L
+      // The other times are the ones of the framework.
+      report.timings.replayMs shouldBe 12186L
+    }
+
+    "keep the time of a pull that the framework itself counted for an hour" in withFixture { fixture =>
+      // In this report the framework pulled the first hour itself, so the hour has the time of that pull.
+      val reportJson = TestData
+        .reportJson(runs = 1500, mismatch = 75)
+        .replaceFirst("\"syncMs\": 0, \"replayMs\": 4062", "\"syncMs\": 700, \"replayMs\": 4062")
+      val replay = done(fixture, reportJson = reportJson)
+      pulled(fixture = fixture, hour = "00", syncMs = 9000, at = now.plusSeconds(5))
+      pulled(fixture = fixture, hour = "01", syncMs = 2100, at = now.plusSeconds(8))
+
+      val report = fixture.service.report(replay.id).fold(failure => fail(failure.message), identity)
+
+      report.hours.map(hour => hour.hour -> hour.syncMs) shouldBe
+        Vector("2026120100" -> 700L, "2026120101" -> 2100L, "2026120102" -> 0L)
+      report.timings.syncMs shouldBe 2800L
+    }
+
+    "count no pull for an hour that was pulled again after the replay" in withFixture { fixture =>
+      val replay = done(fixture)
+      pulled(fixture = fixture, hour = "01", syncMs = 2100, at = now.plusSeconds(121))
+
+      fixture.service.report(replay.id).map(_.timings.syncMs) shouldBe Right(0L)
+    }
+
+    "have no report for a replay that waits, runs or failed" in withFixture { fixture =>
+      val waiting = fixture.start()
+      val failed = fixture.start()
+      fixture.repository.markFailed(id = failed.id, failure = "The pull step stopped.", at = now)
+
+      fixture.service.report(waiting.id) shouldBe
+        Left(ServiceFailure.NotFound(s"The replay ${waiting.id} has no report yet."))
+      fixture.service.reportPage(waiting.id) shouldBe
+        Left(ServiceFailure.NotFound(s"The replay ${waiting.id} has no report yet."))
+      fixture.service.report(failed.id) shouldBe
+        Left(ServiceFailure.NotFound(s"The replay ${failed.id} failed, so it has no report."))
+      fixture.service.report("nope") shouldBe Left(ServiceFailure.NotFound("There is no replay 'nope'."))
+    }
+
+    "say so when the report of a done replay is gone" in withFixture { fixture =>
+      val replay = fixture.start()
+      fixture.repository.markDone(
+        id = replay.id,
+        totals = VerdictCounts(runs = 10, matched = 10, expected = 0, mismatch = 0, couldnt = 0),
+        at = now
+      )
+
+      fixture.service.report(replay.id) shouldBe
+        Left(ServiceFailure.NotFound(s"The report of the replay ${replay.id} is not on the server any more."))
+    }
+
+    "say why it cannot read the report of a done replay" in withFixture { fixture =>
+      val replay = done(fixture = fixture, reportJson = """{"schemaVersion": 3, "totals": {"runs": "many"}}""")
+
+      fixture.service.report(replay.id) shouldBe Left(
+        ServiceFailure.Broken(
+          s"The App cannot read the report of the replay ${replay.id}. The report has another shape at .totals.runs."
+        )
+      )
     }
   }
 

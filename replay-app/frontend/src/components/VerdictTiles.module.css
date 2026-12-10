@@ -1,0 +1,77 @@
+.tiles {
+  overflow: hidden;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.tile {
+  padding: 18px 20px;
+  border-right: 1px solid var(--row-line);
+}
+
+.tile:last-child {
+  border-right: 0;
+}
+
+/* Five tiles side by side need about 150px each. On a narrower page the recorded runs take a row of their own,
+   and the four verdicts stand in two rows of two. */
+@media (max-width: 840px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tile:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .tile:first-child,
+  .tile:nth-child(odd) {
+    border-right: 0;
+  }
+
+  .tile:nth-child(-n + 3) {
+    border-bottom: 1px solid var(--row-line);
+  }
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.runs {
+  color: var(--ink-secondary);
+}
+
+.match {
+  color: var(--match-text);
+}
+
+.expected {
+  color: var(--expected);
+}
+
+.mismatch {
+  color: var(--mismatch-text);
+}
+
+.couldnt {
+  color: var(--couldnt-text);
+}
+
+.value {
+  margin-top: 8px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.line {
+  color: var(--ink-label);
+  font-size: 12px;
+}

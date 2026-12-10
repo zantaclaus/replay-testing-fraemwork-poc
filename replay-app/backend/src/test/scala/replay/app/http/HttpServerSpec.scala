@@ -8,13 +8,16 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
 import java.time.Clock
+import java.time.Instant
 import java.util.concurrent.Executors
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import replay.app.TestData
+import replay.app.config.AppConfig
 import replay.app.db.ReplayRepository
 import replay.app.image.FolderImageCatalog
 import replay.app.image.HandlerLister
+import replay.app.model.VerdictCounts
 import replay.app.run.FakeChildJvm
 import replay.app.run.FrameworkFiles
 import replay.app.service.ReplayService
@@ -27,7 +30,7 @@ class HttpServerSpec extends AnyWordSpec with Matchers {
 
   private val client = HttpClient.newHttpClient()
 
-  private final class Server(val port: Int, val pages: Path) {
+  private final class Server(val port: Int, val pages: Path, val config: AppConfig, val repository: ReplayRepository) {
     private def uri(path: String): URI = URI.create(s"http://127.0.0.1:$port$path")
 
     def get(path: String): HttpResponse[String] =
@@ -67,9 +70,10 @@ class HttpServerSpec extends AnyWordSpec with Matchers {
           jarContent = "a"
         )
         val catalog = new FolderImageCatalog(config.imagesRoot)
+        val repository = new ReplayRepository(database)
         val service = new ReplayService(
           config = config,
-          repository = new ReplayRepository(database),
+          repository = repository,
           imageCatalog = catalog,
           handlerLister = new HandlerLister(
             imageCatalog = catalog,
@@ -83,7 +87,7 @@ class HttpServerSpec extends AnyWordSpec with Matchers {
         )
         val binding =
           new HttpServer(config = config, service = service, blocking = ExecutionContext.fromExecutor(pool)).start()
-        try work(new Server(port = binding.port, pages = pages))
+        try work(new Server(port = binding.port, pages = pages, config = config, repository = repository))
         finally {
           Await.result(binding.stop(), 10.seconds)
           ()
@@ -141,6 +145,58 @@ class HttpServerSpec extends AnyWordSpec with Matchers {
       status.get[Option[Boolean]]("failedPartWay") shouldBe Right(None)
     }
 
+    "give the report of a replay once it is done" in withServer { server =>
+      val id =
+        json(server.post("/api/replays", Valid)).hcursor.get[String]("id").getOrElse(fail("the answer has no id"))
+
+      val early = server.get(s"/api/replays/$id/report")
+      early.statusCode() shouldBe 404
+      message(early) shouldBe Some(s"The replay $id has no report yet.")
+
+      // What a replay leaves when it ends well: its state in the database, and the report of the framework.
+      server.repository.markDone(
+        id = id,
+        totals = VerdictCounts(runs = 40, matched = 38, expected = 0, mismatch = 2, couldnt = 0),
+        at = Instant.parse("2026-12-10T16:50:00Z")
+      )
+      TestData.write(
+        server.config.reportRoot(id).resolve("20261210-164814-2a25/report.json"),
+        TestData.reportJson(runs = 40, mismatch = 2)
+      )
+
+      val response = server.get(s"/api/replays/$id/report")
+      response.statusCode() shouldBe 200
+      val report = json(response).hcursor
+      // What the pages have no use for stays on the server: the session, the name of the adapter, a command line.
+      report.keys.map(_.toSet) shouldBe Some(
+        Set("totals", "groups", "rules", "hours", "coverage", "resources", "timings", "settings", "page")
+      )
+      report.downField("totals").get[Long]("runs") shouldBe Right(40L)
+      report.downField("totals").get[Long]("match") shouldBe Right(38L)
+      val group = report.downField("groups").downArray
+      group.keys.map(_.toSet) shouldBe Some(
+        Set("verdict", "reasonKind", "reason", "runs", "firstHour", "lastHour", "differences", "runIds")
+      )
+      group.get[String]("verdict") shouldBe Right("mismatch")
+      group.get[Vector[String]]("runIds") shouldBe Right(Vector("r-2026120100-000005", "r-2026120100-000012"))
+      group.downField("differences").downArray.get[String]("recorded") shouldBe Right("number")
+      group.downField("differences").downArray.get[Option[String]]("ruleId") shouldBe Right(None)
+      report.downField("rules").downArray.get[String]("id") shouldBe Right("ignore-priced-at")
+      report.downField("hours").downArray.get[String]("hour") shouldBe Right("2026120100")
+      report.downField("hours").downArray.downField("counts").get[Long]("mismatch") shouldBe Right(2L)
+      report.downField("coverage").get[Int]("gapCount") shouldBe Right(3)
+      report.downField("coverage").downField("files").downArray.get[Vector[Int]]("neverRun") shouldBe
+        Right(Vector(84))
+      report.downField("resources").downArray.get[Double]("peak") shouldBe Right(545.0)
+      report.downField("timings").get[Long]("replayMs") shouldBe Right(12186L)
+      report.downField("settings").get[String]("runTimeLimitMs") shouldBe Right("2000")
+      report.get[String]("page") shouldBe Right(s"/api/replays/$id/report.html")
+
+      // The state of a replay carries no report: the page of a done replay asks for the report once.
+      json(server.get(s"/api/replays/$id")).hcursor.keys.map(_.toSet) shouldBe
+        Some(Set("replay", "queue", "progress", "failedPartWay"))
+    }
+
     "answer every refusal as JSON with a message" in withServer { server =>
       val wrongHandler = server.post("/api/replays", Valid.replace("fixture", "nope"))
       wrongHandler.statusCode() shouldBe 400
@@ -154,9 +210,13 @@ class HttpServerSpec extends AnyWordSpec with Matchers {
       noReplay.statusCode() shouldBe 404
       message(noReplay) shouldBe Some("There is no replay '000000000000'.")
 
-      val noReport = server.get("/api/replays/000000000000/report.html")
+      val noReport = server.get("/api/replays/000000000000/report")
       noReport.statusCode() shouldBe 404
-      contentType(noReport) should startWith("application/json")
+      message(noReport) shouldBe Some("There is no replay '000000000000'.")
+
+      val noReportPage = server.get("/api/replays/000000000000/report.html")
+      noReportPage.statusCode() shouldBe 404
+      contentType(noReportPage) should startWith("application/json")
 
       val noImage = server.get("/api/handlers?image=x:y")
       noImage.statusCode() shouldBe 404

@@ -1,18 +1,37 @@
 import { useQuery } from '@tanstack/react-query'
-import { useParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import { getReplay, hasEnded, refreshMs } from '../api.ts'
 import FailedPanel from '../components/FailedPanel.tsx'
 import PhaseSteps from '../components/PhaseSteps.tsx'
-import PlainReport from '../components/PlainReport.tsx'
 import PullingPanel from '../components/PullingPanel.tsx'
 import QueuedPanel from '../components/QueuedPanel.tsx'
 import ReplayHeader, { ReplayBreadcrumb } from '../components/ReplayHeader.tsx'
 import ReplayingPanel from '../components/ReplayingPanel.tsx'
+import ReplayReport from '../components/ReplayReport.tsx'
+import { tabOf } from '../report.ts'
+import type { TabKey } from '../report.ts'
 import styles from './ReplayPage.module.css'
 
 // The page of one replay. Its address holds the replay id, so the page can be opened again and shared.
+// Once the replay is done, the address also holds the open tab of the report, like ?tab=not-a-match.
 export default function ReplayPage() {
   const { id = '' } = useParams()
+  const [params, setParams] = useSearchParams()
+  const tab = tabOf(params.get('tab'))
+
+  // A tab does not add a step to the history of the browser: Back leaves the replay, as it does on every other page.
+  function openTab(next: TabKey) {
+    setParams(
+      (before) => {
+        const after = new URLSearchParams(before)
+        if (next === 'overview') after.delete('tab')
+        else after.set('tab', next)
+        return after
+      },
+      { replace: true },
+    )
+  }
+
   const status = useQuery({
     queryKey: ['replay', id],
     queryFn: () => getReplay(id),
@@ -40,7 +59,7 @@ export default function ReplayPage() {
     )
   }
 
-  const { replay, queue, progress, failedPartWay, report } = status.data
+  const { replay, queue, progress, failedPartWay } = status.data
   return (
     <main className={styles.page}>
       {/* The App did not answer the last question. The page keeps what it knows, and asks again. */}
@@ -49,7 +68,7 @@ export default function ReplayPage() {
           {`The page could not update: ${status.error.message}`}
         </p>
       )}
-      <ReplayHeader replay={replay} />
+      <ReplayHeader replay={replay} tab={replay.state === 'done' ? tab : null} />
       {replay.state !== 'done' && replay.state !== 'failed' && <PhaseSteps state={replay.state} />}
       {replay.state === 'queued' && <QueuedPanel queue={queue} />}
       {replay.state === 'pulling' && (
@@ -61,7 +80,7 @@ export default function ReplayPage() {
       )}
       {replay.state === 'replaying' && progress !== null && <ReplayingPanel progress={progress} />}
       {replay.state === 'failed' && <FailedPanel reason={replay.failure} partWay={failedPartWay} />}
-      {replay.state === 'done' && replay.totals !== null && <PlainReport totals={replay.totals} report={report} />}
+      {replay.state === 'done' && <ReplayReport replay={replay} tab={tab} onOpen={openTab} />}
     </main>
   )
 }

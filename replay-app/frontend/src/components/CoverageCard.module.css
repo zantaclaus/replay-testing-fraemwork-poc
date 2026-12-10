@@ -1,0 +1,85 @@
+.card {
+  padding: 20px;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.value {
+  margin-top: 10px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.line {
+  color: var(--ink-label);
+  font-size: 13px;
+}
+
+.bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin-top: 14px;
+}
+
+/* A piece grows with its count of lines. A few lines among many still show. */
+.bar span {
+  flex: 0 1 0;
+  min-width: 3px;
+}
+
+.bar span:first-child {
+  border-radius: 3px 0 0 3px;
+}
+
+.bar span:last-child {
+  border-radius: 0 3px 3px 0;
+}
+
+.bar span:only-child {
+  border-radius: 3px;
+}
+
+.covered {
+  background: var(--match);
+}
+
+.partlyRun {
+  background: var(--couldnt);
+}
+
+.neverRun {
+  background: var(--mismatch);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 10px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.none {
+  margin: 10px 0 0;
+  color: var(--ink-label);
+  font-size: 13px;
+}

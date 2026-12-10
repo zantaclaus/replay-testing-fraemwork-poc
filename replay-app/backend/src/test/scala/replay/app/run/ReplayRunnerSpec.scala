@@ -191,6 +191,28 @@ class ReplayRunnerSpec extends AnyWordSpec with Matchers {
       fixture.saved.failure shouldBe Some("The replay ended, but it wrote no report.")
     }
 
+    "fail when it cannot read the report of the replay step" in
+      withFixture { _ =>
+        new FakeChildJvm(onRun = { command =>
+          if (command.mainClass == FakeChildJvm.ReplayMain)
+            FakeChildJvm.argument(command = command, name = "reportRoot").foreach { reportRoot =>
+              TestData.write(
+                Path.of(reportRoot).resolve("20261210-164814-2a25/report.json"),
+                """{"schemaVersion": 9}"""
+              )
+            }
+          0
+        })
+      } { (fixture, _) =>
+        fixture.runner.run(Id)
+
+        fixture.saved.state shouldBe ReplayState.Failed
+        fixture.saved.failure shouldBe Some(
+          "The replay ended, but the App cannot read its report. " +
+            "The report has the schema version 9, and the App reads version 3."
+        )
+      }
+
     "fail without starting anything when the image changed since the replay was asked for" in
       withFixture(_ => new FakeChildJvm()) { (fixture, childJvm) =>
         TestData.jar(file = fixture.imageFolder.resolve("lib").resolve("handlers.jar"), content = "another build")

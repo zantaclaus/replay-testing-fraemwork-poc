@@ -3,8 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Route, Routes } from 'react-router'
 import type { Replay, ReplayStatus } from '../api.ts'
 import { renderInApp, stubApi } from '../test/render.tsx'
-import { sampleAgainId, sampleStateIds, sampleStatus } from '../test/sample.ts'
+import { sampleStateIds, sampleStatus } from '../test/sample.ts'
 import ReplayPage from './ReplayPage.tsx'
+
+// These are the specs of a replay that waits, runs or failed. The specs of a replay that is done, with its
+// report, are in components/ReplayReport.test.tsx.
 
 // The page reads the replay id from its address, so it is rendered at the address of a replay.
 function renderPage(id: string) {
@@ -344,25 +347,6 @@ describe('ReplayPage in other cases', () => {
     expect(Array.from((await part('FailedPanel')).querySelectorAll('p')).map((line) => line.textContent)).toEqual([
       'The App stopped while this replay was running.',
       'It stopped part way, so it has no report. Fix the cause, then replay again.',
-    ])
-  })
-
-  it('shows the plain report under the header once the replay is done', async () => {
-    open(sampleStatus(sampleAgainId))
-
-    const header = await part('ReplayHeader')
-    expect((await part('StateBadge')).textContent).toBe('Done')
-    expect(header.textContent).not.toContain('Updates every')
-    expect(components('PhaseSteps')).toHaveLength(0)
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Report')
-    const rows = within(screen.getByRole('table')).getAllByRole('row')
-    expect(rows.map((row) => row.textContent)).toEqual([
-      'VerdictRunsShare',
-      'Match118,24098.53%',
-      'Expected difference1,3101.09%',
-      'Mismatch4020.34%',
-      "Couldn't replay480.040%",
-      'All recorded runs120,000',
     ])
   })
 

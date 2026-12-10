@@ -61,17 +61,27 @@ object Endpoints {
     api.get
       .in("replays" / path[String]("id"))
       .out(jsonBody[ReplayStatusView])
-      .summary("The state of one replay: its place in the queue, its progress, or its result")
+      .summary("The state of one replay: its place in the queue or its progress. A replay that is done has a report")
+
+  val report: PublicEndpoint[String, Failure, ReportView, Any] =
+    api.get
+      .in("replays" / path[String]("id") / "report")
+      .out(jsonBody[ReportView])
+      .summary(
+        "The report of a replay that is done: the verdicts, the groups of runs that are not a Match, the rules, " +
+          "the hours, the coverage and the resources"
+      )
 
   val reportPage: PublicEndpoint[String, Failure, String, Any] =
     api.get
       .in("replays" / path[String]("id") / "report.html")
       .out(htmlBodyUtf8)
-      .summary("The full report of a replay that is done, as a page")
+      .summary("The report of a replay that is done, as the page that the framework wrote")
 
   // Every other path under /api. Without it, the pages would answer there.
   val unknown: PublicEndpoint[List[String], Failure, Unit, Any] =
     api.in(paths)
 
-  val documented: List[AnyEndpoint] = List(settings, images, handlers, startReplay, replays, replay, reportPage)
+  val documented: List[AnyEndpoint] =
+    List(settings, images, handlers, startReplay, replays, replay, report, reportPage)
 }

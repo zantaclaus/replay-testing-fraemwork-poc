@@ -67,7 +67,10 @@ final class ReplayRunner(
       _ <- step(replay = replay, files = files, mainClass = PullMain, name = PullStep)
       _ = repository.markReplaying(replay.id)
       _ <- step(replay = replay, files = files, mainClass = ReplayMain, name = ReplayStep)
-      report <- frameworkFiles.report(config.reportRoot(replay.id)).toRight("The replay ended, but it wrote no report.")
+      report <- frameworkFiles.report(config.reportRoot(replay.id)).left.map {
+        case ReportProblem.Missing => "The replay ended, but it wrote no report."
+        case ReportProblem.Unreadable(why) => s"The replay ended, but the App cannot read its report. The report $why."
+      }
     } yield report.totals
 
   private def step(replay: Replay, files: ImageFiles, mainClass: String, name: String): Either[String, Unit] = {

@@ -123,16 +123,35 @@ class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
         verdicts.sum shouldBe runs
         verdicts.head should be > 0L
 
-        // The groups of the report cover exactly the runs that are not a Match.
-        val groups = done.hcursor.downField("report").get[Vector[Json]]("groups").getOrElse(Vector.empty)
+        // The report is the one that the framework wrote, read by the App. Its groups cover exactly the runs
+        // that are not a Match, and each group names runs and tells what differs or why a run was left out.
+        val reportAnswer = get(app.port, s"/api/replays/$id/report")
+        withClue(reportAnswer.body().take(300)) {
+          reportAnswer.statusCode() shouldBe 200
+        }
+        val report = json(reportAnswer).hcursor
+        report.downField("totals").get[Long]("runs") shouldBe Right(runs)
+        val groups = report.get[Vector[Json]]("groups").getOrElse(Vector.empty)
         groups.map(_.hcursor.get[Long]("runs").getOrElse(0L)).sum shouldBe runs - verdicts.head
+        groups.foreach(group => group.hcursor.get[Vector[String]]("runIds").getOrElse(Vector.empty) should not be empty)
+        // One row for each hour of the time range, and together they hold every run.
+        val hours = report.get[Vector[Json]]("hours").getOrElse(Vector.empty)
+        hours.map(_.hcursor.get[String]("hour").getOrElse("")) shouldBe Vector("2026120100", "2026120101")
+        hours.map(_.hcursor.downField("counts").get[Long]("runs").getOrElse(0L)).sum shouldBe runs
+        // Both hours were pulled for this replay, so the time of their pulls is the pull time of the report.
+        report.downField("timings").get[Long]("syncMs") shouldBe
+          Right(hours.map(_.hcursor.get[Long]("syncMs").getOrElse(-1L)).sum)
+        report.downField("coverage").get[Boolean]("measured") shouldBe Right(true)
+        report.downField("coverage").get[Vector[Json]]("files").map(_.size) shouldBe Right(1)
+        report.get[Vector[Json]]("resources").map(_.nonEmpty) shouldBe Right(true)
+        report.downField("settings").get[String]("runTimeLimitMs").map(_.nonEmpty) shouldBe Right(true)
 
-        // The full report is the page of the framework.
-        val page = done.hcursor.downField("report").get[String]("page").getOrElse(fail("the report has no page"))
-        val report = get(app.port, page)
-        report.statusCode() shouldBe 200
-        report.headers().firstValue("Content-Type").orElse("") should startWith("text/html")
-        report.body() should include("Replay report")
+        // The same report is there as the page of the framework.
+        val page = report.get[String]("page").getOrElse(fail("the report has no page"))
+        val reportPage = get(app.port, page)
+        reportPage.statusCode() shouldBe 200
+        reportPage.headers().firstValue("Content-Type").orElse("") should startWith("text/html")
+        reportPage.body() should include("Replay report")
 
         // The list shows the replay with its result and with the user who started it.
         val listed = json(get(app.port, "/api/replays")).hcursor.downArray

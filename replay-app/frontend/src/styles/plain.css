@@ -1,5 +1,4 @@
-/* The plain look of what the design has not reached yet: the report of a replay that is done,
-   and the page for an address that the App does not have.
+/* The plain look of what the design has no frame for: the page for an address that the App does not have.
    Every rule is under .plain, so that it cannot touch a part that has the designed look. */
 .plain {
   line-height: 1.5;
@@ -11,20 +10,4 @@ main.plain {
   max-width: 1280px;
   margin: 0 auto;
   padding: 8px 40px 64px;
-}
-
-.plain table {
-  border-collapse: collapse;
-}
-
-.plain th,
-.plain td {
-  padding: 0.3rem 0.75rem;
-  border: 1px solid #ccc;
-  text-align: left;
-  vertical-align: top;
-}
-
-.plain .number {
-  text-align: right;
 }
