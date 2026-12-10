@@ -4,7 +4,7 @@ A small web app that starts a replay with a button, follows it on a page of its 
 
 It is a demo of the user journey in the design "Replay user journey". The replay is real: the framework of this repository runs it. The image registry, the warehouse and the login are stand-ins or left out, so the demo runs on one laptop and holds made-up data only.
 
-The pages get the look of the design "Replay App" step by step. The top bar, the list of replays, the page New replay and the page of one replay have it now. The report of a replay that is done is still plain. See [The look of the pages](#the-look-of-the-pages).
+The pages get the look of the design "Replay App" step by step. The top bar, the list of replays, the page New replay and the page of one replay have it now. So do the tabs of the report and its first two tabs, Overview and Not a Match. The other four tabs link to the report of the framework. See [The look of the pages](#the-look-of-the-pages).
 
 ## Start it
 
@@ -26,8 +26,11 @@ The first start takes a few minutes, because Gradle and npm download what they n
 4. Set the time range: a start and an end, each a date and a full hour. The times are in UTC. Take a day that is over, for example yesterday 00:00 to today 00:00. The line under **Start** names what is still missing.
 5. Press **Start**. The page of the replay opens. Its address has the replay id: `/replays/<replay id>`. You can close the page and open the address again later. The replay goes on.
 6. The page shows the state: **Queued**, **Pulling data**, **Replaying**, then **Done** or **Failed**. It updates by itself every 5 seconds. While the replay runs, the page shows the hours and the runs that are done, and the count of each verdict so far. A day takes about a minute.
-7. When the replay is done, the page shows the report: the count of each verdict, the groups of runs that are not a Match, and a link to the full report.
-8. Press **Copy link** to copy the address of the page. Press **Replay again**: New replay opens with the same task handler and time range. Pick the other build of `demo/task-service` and press **Start**.
+7. When the replay is done, the page shows the report in six tabs.
+   - **Overview** shows the share of each verdict, the runs that are not a Match for each hour, the sign-off, the largest groups, the coverage, and the time and memory.
+   - **Not a Match** lists the groups of runs that are not a Match. Pick a verdict or type a word to filter them. Press a group to see the differences of its first run and its run ids.
+   - **Rules**, **Coverage**, **Resources** and **Hours** are not built yet. Each of them has a link to the same view of the report of the framework.
+8. Press **Copy link** to copy the address of the page. The address keeps the open tab, like `/replays/<replay id>?tab=not-a-match`. Press **Replay again**: New replay opens with the same task handler and time range. Pick the other build of `demo/task-service` and press **Start**.
 9. Start one more replay while another one runs. It waits in the queue, and its page tells its place: "Position 1 in the queue. 1 of 1 worker is busy."
 10. Go back to **Replays**. The list shows the newest replay first. A replay that runs shows its hours so far, like 14/24 h. A replay that is done shows the count of each verdict. The list updates by itself.
 
@@ -60,8 +63,9 @@ Not in the demo:
    - `replay.cli.ReplayMain` replays every hour and writes the report. The state is `replaying`.
 4. These JVMs get the jars of the framework and the jars of the picked image. Code of an image never runs inside the App.
 5. While a replay waits or runs, its page asks `GET /api/replays/{id}` every 5 seconds, and the list asks `GET /api/replays` every 5 seconds. The App answers from its database and from the files that the framework writes. It reads counts and hour keys only.
-6. When the App stops, the replay that runs is stopped too. After the next start it is `failed` with a reason, and the replays that waited run.
-7. A replay can fail before its first run: the image is gone, the pull fails, or a check of the framework refuses the replay. Or it fails part way: the App stopped, or the framework stopped after it had started on an hour. The App reads from the files of the framework which of the two it was, and the page says so.
+6. When a replay is done, its page asks `GET /api/replays/{id}/report` one time. The App answers from `report.json`, the file that the framework writes next to its report page. So the page shows what the framework decided: the verdict of each group, and a value only where the framework wrote one. The App adds one thing, the time of the pull. The App pulls the missing hours in a step of its own, so the framework counts no time for it. The App takes that time from the store of the framework, for the hours that were pulled for this replay.
+7. When the App stops, the replay that runs is stopped too. After the next start it is `failed` with a reason, and the replays that waited run.
+8. A replay can fail before its first run: the image is gone, the pull fails, or a check of the framework refuses the replay. Or it fails part way: the App stopped, or the framework stopped after it had started on an hour. The App reads from the files of the framework which of the two it was, and the page says so.
 
 ## Where the data goes
 
@@ -110,8 +114,9 @@ The page http://localhost:8080/docs shows every endpoint and lets you call it.
 | `GET /api/handlers?image=<repository:tag>` | The task handlers of an image: the adapters that the App finds in it |
 | `POST /api/replays` | Start a replay. The answer has the replay id |
 | `GET /api/replays` | The newest 200 replays, the newest first. A replay that runs has its hours so far |
-| `GET /api/replays/{id}` | One replay: its state, and its place in the queue, its progress or its report. For a failed replay: whether it stopped before its first run |
-| `GET /api/replays/{id}/report.html` | The full report, as the framework wrote it |
+| `GET /api/replays/{id}` | One replay: its state, and its place in the queue or its progress. For a failed replay: whether it stopped before its first run |
+| `GET /api/replays/{id}/report` | The report of a replay that is done: the totals, the groups of runs that are not a Match, the rules, the hours, the coverage, the resources and the timings. A replay with no report answers 404 and says why |
+| `GET /api/replays/{id}/report.html` | The report page, as the framework wrote it |
 | `GET /api/settings` | What the pages must know: the zone, the longest time range and the name of the user |
 
 Every error is JSON with one field, `message`.
@@ -127,19 +132,20 @@ replay-app/
       model/               a replay, its state, its time range
       db/                  the database and the table of replays
       image/               the stand-in registry, and the task handlers of an image
-      run/                 the queue, the replay JVMs, the files of the framework
+      run/                 the queue, the replay JVMs, the files and the report of the framework
       service/             what a user can do
       http/                the endpoints and the server
   frontend/                the pages (TypeScript, React)
     src/
       components/          one file for each component of the design, under the same name
       pages/               the three pages
-      styles/              the colours and fonts of the design, and the plain look of the report, which waits for its own
+      styles/              the colours and fonts of the design, and the plain page for an address that the App does not know
       test/                the sample data of the design, and what the specs share
       api.ts               the calls to the App, and the shapes of its JSON
       format.ts            the fixed words, and how a time or a number is written
       newReplay.ts         the rules of the page New replay: the search, the time range, the line under Start
       replay.ts            the rules of the page of one replay: the steps, the bars of hours, the line of each state
+      report.ts            the rules of the report: the tabs, the tiles, the chart, the sign-off, the filter of the groups
       clipboard.ts         how Copy link puts the address on the clipboard
   adapter-lister/          a small program that prints the adapters of an image. It runs in a JVM of its own
 ```
@@ -158,7 +164,8 @@ The look comes from the design "Replay App": its handoff document and its frames
 | Replays, also when there is no replay yet | Built |
 | New replay, and New replay from Replay again | Built |
 | One replay: Queued, Pulling data, Replaying, Failed | Built |
-| The report in six tabs | Plain, under the built header of the replay: the counts, the groups and a link to the report of the framework |
+| The report: its six tabs, Overview and Not a Match | Built |
+| The report: Rules, Coverage, Resources and Hours | Not built yet. Each tab says so in one line, and links to the same view of the report of the framework |
 
 A built page differs from its frame in a few places, on purpose:
 
@@ -169,6 +176,23 @@ A built page differs from its frame in a few places, on purpose:
 - **A failed replay says "Fix the cause, then replay again."** The frame says "Fix the new code". The App cannot know that the new code is the cause: the image, the pull or a stop of the App can be the cause too. The words before it depend on where the replay stopped: "It stopped before the first run, so nothing was replayed." or "It stopped part way, so it has no report."
 - **"Verdicts so far" has one more line:** "The verdicts of an hour show when the hour is done." The framework tells the verdicts of an hour at its end, so their sum can be behind "Runs done".
 - **Some lines follow the numbers.** The demo has one worker, so a waiting replay reads "1 of 1 worker is busy." When no hour is missing, the page says "All 24 hours were already in the app. There is nothing to pull." and shows no bar.
+
+The report differs from its frames in these places, on purpose:
+
+- **The hours name their zone.** The chart is "Not a Match, per hour (UTC)", and the column of the groups is "Hours (UTC)".
+- **The tab is in the address.** `?tab=not-a-match` opens the tab Not a Match. The Overview needs no name. A change of the tab adds no step for the Back button: Back leaves the replay.
+- **Every group is closed at first.** The frame shows the first two open, as an example.
+- **"Couldn't replay" has one spelling** on every page. The frame of Not a Match writes it with another apostrophe.
+- **The column Rule names approved rules only.** The frame shows "expected-rounding (proposed)" there. The framework names a rule on a difference only when the rule is approved.
+- **The words of the report stay as they are.** The frame writes types like "decimal" and "object(3)". The framework writes "number" and "object(3 keys)", and the App shows what the report says.
+- **The run ids box shows every run id that the report keeps**, up to 1,000 for one group, and scrolls inside itself. The keyboard reaches the box, and the arrow keys scroll it. A line of run ids breaks only between two ids, so that an id stays in one piece.
+- **The chart follows the time range.** Up to 72 hours it has one bar for each hour. A longer time range has one bar for each day, and the title says "per day". With more than one day, the labels name the day too. A bar is 40 px wide at most. When every run is a Match, the chart says "Every recorded run is a Match."
+- **A small share still shows in the bar of verdicts.** A piece is at least 10 px wide from 1%, 6 px from 0.1%, and 4 px under that. A verdict with no run has no piece.
+- **A count is written once.** The tile Recorded runs shows a big count in short, like 1.28M, with the exact count under it. A count that is written in full has no second copy.
+- **The sign-off is worked out from the numbers of the report:** the hours that failed, the runs that are a Mismatch, the runs that could not be replayed, the coverage verdict, and the rules that were never used or are only proposed.
+- **Wall time is the time from the start of the replay to its end**, with the pull.
+- **A screen reader gets full names.** It reads a tab as "Hours 24", a chip as "Mismatch 3", and a group as one sentence: "Mismatch: state /total changed, difference. 470 runs, 4.84% of all runs. Hours 00:00 to 23:00."
+- **A narrow window still works.** The frames are 1280 px wide. Under 840 px the five tiles stand in two columns. Under 940 px the list of groups scrolls sideways.
 
 ## Work on the pages
 
@@ -196,13 +220,13 @@ Open http://localhost:5173. A change in a page shows at once. The calls to `/api
 ./gradlew :replay-app-backend:test
 ```
 
-The backend has 96 specs. One of them starts the whole App, starts a replay of 2 made-up hours over HTTP and reads the report. The specs need no Node, and they run with `./gradlew build` too.
+The backend has 114 specs. One of them starts the whole App, starts a replay of 2 made-up hours over HTTP and reads the report. The specs need no Node, and they run with `./gradlew build` too.
 
 ```bash
 ./gradlew :replay-app-backend:frontendTest
 ```
 
-The pages have 142 specs. They show a page with the sample data of the design, use it as a user would, and check what is on it. They need Node but no running App. They are not a part of `./gradlew build`, so that a build needs no Node.
+The pages have 298 specs. They show a page with the sample data of the design, use it as a user would, and check what is on it. They need Node but no running App. They are not a part of `./gradlew build`, so that a build needs no Node.
 
 ## What the demo is built with
 
@@ -228,7 +252,7 @@ The constraints in [docs/0-requirements.md, section 6](../docs/0-requirements.md
 
 The four data rules hold in the demo too:
 
-1. **Recorded production data never leaves the App.** The demo holds made-up data only. Its folder must be outside any repository. The App shows counts, hour keys and the words of the framework. A value of a recorded field shows only in the full report, which the framework writes with its allowlist.
+1. **Recorded production data never leaves the App.** The demo holds made-up data only. Its folder must be outside any repository. The App itself reads no recorded run. It shows counts, hour keys, run ids and the report as the framework wrote it. In that report, a value of a recorded field is there only when the field is on the allowlist of the adapter. Every other field shows its type, like string(20). The App keeps the report in no database and writes it to no log.
 2. **Logins live only in the environment.** The App has one login, for its database.
 3. **No guard is weakened.** Every replay runs the pre-checks of the framework. A Mismatch is shown as a Mismatch.
 4. **The production classpath of MPBE must not load fakes.** The demo has no MPBE. Its image is built from test code of the framework only.
