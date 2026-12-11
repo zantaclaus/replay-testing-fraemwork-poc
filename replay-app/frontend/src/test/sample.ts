@@ -11,6 +11,7 @@ import type {
   Series,
   Settings,
 } from '../api.ts'
+import { pricingAgentSource } from './sampleSource.ts'
 
 // The sample data of the design, as the App's API would give it. All of it is made up.
 // The replays are the seven rows of the frame "Replays" (Main.dc.html of the design files).
@@ -421,6 +422,8 @@ function sampled(
     title,
     unit: 'MB',
     peak: Math.max(...values),
+    // The framework takes three sampling intervals without a sample as a gap.
+    gapSeconds: ((sampleMinutes * 60) / (samples - 1)) * 3,
     points: values.map((value, index) => ({ t: (index / (samples - 1)) * sampleMinutes * 60, v: value })),
   }
 }
@@ -481,13 +484,13 @@ const sampleDoneReport: Report = {
     gaps: [
       {
         className: 'replay.fixture.PricingHandler',
-        sourceFile: 'replay/fixture/PricingAgent.scala',
+        sourceFile: 'PricingAgent.scala',
         line: 84,
         kind: 'never run',
       },
       {
         className: 'replay.fixture.PricingOutputMapper',
-        sourceFile: 'replay/fixture/PricingAgent.scala',
+        sourceFile: 'PricingAgent.scala',
         line: 94,
         kind: 'partly run',
       },
@@ -498,8 +501,7 @@ const sampleDoneReport: Report = {
         covered: [65, 73, 74, 75, 76, 78, 80, 81, 82, 83, 91, 92, 93],
         partlyRun: [94],
         neverRun: [84],
-        // The tab Coverage is not built yet. Its sample will hold the text of the file.
-        source: [],
+        source: pricingAgentSource,
       },
     ],
   },

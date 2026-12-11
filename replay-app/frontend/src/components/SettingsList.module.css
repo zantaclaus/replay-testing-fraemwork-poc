@@ -1,0 +1,54 @@
+.card {
+  margin-top: 16px;
+  padding: 18px 20px;
+}
+
+.settings {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 32px;
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+
+/* The name at the left, the value at the right. When the two do not fit side by side, the shorter one keeps
+   its width and the longer one breaks: a grid shares the room that way, and a row of boxes would squeeze both. */
+.setting {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.setting dt {
+  min-width: 0;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.setting dd {
+  min-width: 0;
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.none {
+  margin: 10px 0 0;
+  color: var(--ink-label);
+  font-size: 13px;
+}
+
+/* A narrow page has room for fewer names side by side. */
+@media (max-width: 1100px) {
+  .settings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

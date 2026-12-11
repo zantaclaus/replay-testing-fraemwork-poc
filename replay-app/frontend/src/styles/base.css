@@ -47,6 +47,15 @@
   --couldnt-text: #b45309;
   --couldnt-fill: #fef3e2;
 
+  /* The verdict on the coverage, as text on a fill: a warning on --couldnt-fill, a good verdict on --match-fill */
+  --banner-warn-text: #92400e;
+  --banner-ok-text: #115e59;
+
+  /* A line of a source file, by what the replayed runs did with it. Its sign has the text colour of the verdict. */
+  --line-covered: #eaf6f3;
+  --line-partly: #fdf1de;
+  --line-never: #fde7eb;
+
   --font: Inter, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
 }

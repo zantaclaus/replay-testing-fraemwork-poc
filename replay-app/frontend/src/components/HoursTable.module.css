@@ -1,0 +1,118 @@
+.hours {
+  width: 100%;
+  overflow: clip;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.hours th,
+.hours td {
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--row-line);
+  font-size: 13px;
+  text-align: left;
+}
+
+.hours thead th {
+  border-bottom: 1px solid var(--border);
+  background: var(--quiet-fill);
+  color: var(--ink-label);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.hours tbody th {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.hours .number {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.hours tfoot th,
+.hours tfoot td {
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  background: var(--quiet-fill);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hour {
+  width: 13%;
+}
+
+.state {
+  width: 9%;
+}
+
+.runs {
+  width: 10%;
+}
+
+.notAMatch {
+  width: 12%;
+}
+
+.sync {
+  width: 10%;
+}
+
+.replay {
+  width: 10%;
+}
+
+.raw {
+  width: 13%;
+}
+
+.pack {
+  width: 11%;
+}
+
+.peakHeap {
+  width: 12%;
+}
+
+/* The state of an hour is a sign and a word, so that colour is not the only sign. */
+.done,
+.failed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.done::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink);
+  content: '';
+}
+
+.failed,
+.hours tfoot td.someFailed {
+  color: var(--failed-text);
+}
+
+.failed {
+  gap: 5px;
+  font-weight: 500;
+}
+
+/* The row of an hour that failed and the row of its reason read as one: no line between them. */
+.hours .failedHour th,
+.hours .failedHour td {
+  border-bottom: 0;
+}
+
+.hours .why td {
+  padding-top: 0;
+  color: var(--failed-reason);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,112 @@
+.card {
+  padding: 14px;
+}
+
+.search {
+  display: block;
+}
+
+/* A little lower than a field of New replay, and as wide as the card. */
+.search .field {
+  width: 100%;
+  height: 36px;
+}
+
+.only {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 2px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.only input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+/* About five files show. A longer list scrolls. */
+.files {
+  max-height: 348px;
+}
+
+/* A file has the room of a border also when it is not open, so that the list does not move when a file opens. */
+.file {
+  padding: 10px 12px;
+  border: 1px solid transparent;
+}
+
+.file:hover {
+  background: var(--quiet-fill);
+}
+
+/* The file that is open. */
+.open,
+.open:hover {
+  border-color: var(--border);
+  background: var(--page);
+}
+
+.top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* A long name breaks inside the card. */
+.name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.share {
+  flex: none;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.package {
+  overflow-wrap: anywhere;
+  color: var(--ink-label);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.bar {
+  display: flex;
+  gap: 2px;
+  height: 4px;
+  margin-top: 8px;
+}
+
+.bar span {
+  flex: 1 0 0;
+}
+
+.bar span:first-child,
+.bar span:last-child {
+  border-radius: 2px;
+}
+
+.covered {
+  background: var(--match);
+}
+
+.partlyRun {
+  background: var(--couldnt);
+}
+
+.neverRun {
+  background: var(--mismatch);
+}
+
+.none {
+  margin: 6px 2px;
+  color: var(--ink-label);
+  font-size: 13px;
+}

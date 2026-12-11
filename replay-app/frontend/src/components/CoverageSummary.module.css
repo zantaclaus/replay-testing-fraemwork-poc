@@ -1,0 +1,71 @@
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 40px;
+  padding: 18px 20px;
+}
+
+.share {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.word {
+  color: var(--ink-label);
+  font-size: 13px;
+}
+
+.numbers {
+  display: flex;
+  gap: 28px;
+  font-size: 14px;
+}
+
+.number {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.partlyRun {
+  color: var(--couldnt-text);
+}
+
+.neverRun {
+  color: var(--mismatch-text);
+}
+
+/* The verdict of the framework, at the right end of the card. */
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.banner strong {
+  font-weight: 600;
+}
+
+.icon {
+  flex: none;
+}
+
+.ok {
+  background: var(--match-fill);
+  color: var(--banner-ok-text);
+}
+
+.warn {
+  background: var(--couldnt-fill);
+  color: var(--banner-warn-text);
+}
+
+.bad {
+  background: var(--failed-fill);
+  color: var(--failed-reason);
+}

@@ -92,10 +92,12 @@
   padding: 16px 20px;
 }
 
+/* A long name of a zone breaks inside its own column. */
 .facts dt {
   margin-bottom: 4px;
   color: var(--ink-label);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .facts dd {

@@ -138,12 +138,14 @@ export type Coverage = {
   files: SourceFile[]
 }
 
-// One measure over the time of the replay step. `t` is seconds since its first sample.
+// One measure over the time of the replay step. `t` is seconds since the first sample of the report.
+// Two points that are more than `gapSeconds` apart have missing samples between them.
 export type Series = {
   key: string
   title: string
   unit: string
   peak: number
+  gapSeconds: number
   points: { t: number; v: number }[]
 }
 

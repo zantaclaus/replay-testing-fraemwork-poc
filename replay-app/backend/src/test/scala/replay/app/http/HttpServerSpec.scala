@@ -188,6 +188,7 @@ class HttpServerSpec extends AnyWordSpec with Matchers {
       report.downField("coverage").downField("files").downArray.get[Vector[Int]]("neverRun") shouldBe
         Right(Vector(84))
       report.downField("resources").downArray.get[Double]("peak") shouldBe Right(545.0)
+      report.downField("resources").downArray.get[Double]("gapSeconds") shouldBe Right(15.0)
       report.downField("timings").get[Long]("replayMs") shouldBe Right(12186L)
       report.downField("settings").get[String]("runTimeLimitMs") shouldBe Right("2000")
       report.get[String]("page") shouldBe Right(s"/api/replays/$id/report.html")

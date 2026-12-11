@@ -1,0 +1,132 @@
+/* The chart stands at the bottom of its card. So two charts side by side are level,
+   also when the title of one of them needs two lines. */
+.card {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 14px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.facts {
+  display: flex;
+  gap: 14px;
+  color: var(--ink-label);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.peak {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.chart {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+/* The values of the lines across the chart, each next to its line. */
+.values {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 150px;
+}
+
+.values span {
+  position: absolute;
+  top: 0;
+  right: 0;
+  transform: translateY(-50%);
+  color: var(--ink-label);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.plotAndTimes {
+  flex: 1;
+  min-width: 0;
+}
+
+.plot {
+  position: relative;
+  height: 150px;
+}
+
+.grid {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--row-line);
+}
+
+.base {
+  background: var(--input-border);
+}
+
+.picture {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.line {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* A sample with no neighbour is a line of no length. With round ends it shows as a dot. */
+.alone {
+  stroke-linecap: round;
+  stroke-width: 4;
+}
+
+/* The peak. The white ring keeps it apart from the line. */
+.dot {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -6px 0 0 -6px;
+  border: 2px solid var(--card);
+  border-radius: 50%;
+  background: var(--blue);
+}
+
+.times {
+  position: relative;
+  height: 18px;
+  margin-top: 6px;
+  color: var(--ink-label);
+  font-size: 11px;
+}
+
+.times span {
+  position: absolute;
+}
+
+.middle {
+  transform: translateX(-50%);
+}
+
+.end {
+  transform: translateX(-100%);
+}
+
+.none {
+  margin: 14px 0 4px;
+  color: var(--ink-label);
+  font-size: 13px;
+}

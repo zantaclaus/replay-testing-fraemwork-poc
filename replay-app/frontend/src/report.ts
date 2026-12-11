@@ -7,6 +7,7 @@ import {
   hourCount,
   hourDay,
   hourKey,
+  megabytes,
   plural,
   share,
   verdictRows,
@@ -192,7 +193,7 @@ export function manyDays(hours: ReportHour[]): boolean {
 }
 
 // A round step for an axis of counts: 1, 2, 5, 10, 20, 25, 50, 100 and so on. It is never smaller than `raw`.
-function countStep(raw: number): number {
+export function countStep(raw: number): number {
   if (raw <= 1) return 1
   let power = 1
   while (power * 10 <= raw) power *= 10
@@ -590,5 +591,94 @@ function mismatchSentence(group: Group): string | null {
       return 'The new path made a call that was not recorded, and then failed.'
     default:
       return null
+  }
+}
+
+// ---------- Rules ----------
+
+// What the column "Runs hit" says for a rule. An approved rule shows the runs that it covered, or that it was
+// never used: then it is a candidate to delete. Any other rule shows the runs that it would cover once it is approved.
+export type RuleHits = {
+  tone: 'count' | 'unused' | 'wouldCover'
+  text: string
+}
+
+export function ruleHits(rule: Rule): RuleHits {
+  if (rule.status !== 'approved') return { tone: 'wouldCover', text: `would cover ${count(rule.proposedHits)}` }
+  if (rule.hits === 0) return { tone: 'unused', text: 'never used' }
+  return { tone: 'count', text: count(rule.hits) }
+}
+
+// ---------- Hours ----------
+
+// A dash stands for a time, a size or a heap that the report does not have: an hour that was already in the app
+// has no time of a pull, and an hour that failed may have nothing at all.
+const nothing = '—'
+
+// One row of the table of hours, as the page writes it. `failure` says why an hour is not done.
+export type HourRow = {
+  key: string
+  name: string
+  done: boolean
+  failure: string | null
+  runs: string
+  notAMatch: string
+  sync: string
+  replay: string
+  raw: string
+  pack: string
+  peakHeap: string
+}
+
+export function hourRow(hour: ReportHour): HourRow {
+  return {
+    key: hour.hour,
+    name: `${hourDay(hour.hour)} ${hourClock(hour.hour)}`,
+    done: hour.done,
+    failure: hour.done ? null : (hour.failure ?? 'no reason recorded'),
+    runs: count(hour.counts.runs),
+    notAMatch: count(hour.counts.runs - hour.counts.match),
+    sync: hour.syncMs > 0 ? duration(hour.syncMs) : nothing,
+    replay: hour.replayMs > 0 ? duration(hour.replayMs) : nothing,
+    raw: hour.rawBytes > 0 ? megabytes(hour.rawBytes) : nothing,
+    pack: hour.packBytes > 0 ? megabytes(hour.packBytes) : nothing,
+    peakHeap: hour.peakHeapMb > 0 ? `${count(hour.peakHeapMb)} MB` : nothing,
+  }
+}
+
+// The last row of the table: all hours together. The counts, the times and the sizes add up.
+// The peak heap is the highest of all hours.
+export type HoursTotal = Omit<HourRow, 'key' | 'done' | 'failure'> & { state: string }
+
+export function hoursTotal(hours: ReportHour[]): HoursTotal {
+  const sum = (value: (hour: ReportHour) => number) => hours.reduce((total, hour) => total + value(hour), 0)
+  const failed = hours.filter((hour) => !hour.done).length
+  const all = hourRow({
+    hour: '',
+    done: true,
+    failure: null,
+    counts: {
+      runs: sum((hour) => hour.counts.runs),
+      match: sum((hour) => hour.counts.match),
+      expected: sum((hour) => hour.counts.expected),
+      mismatch: sum((hour) => hour.counts.mismatch),
+      couldnt: sum((hour) => hour.counts.couldnt),
+    },
+    syncMs: sum((hour) => hour.syncMs),
+    replayMs: sum((hour) => hour.replayMs),
+    rawBytes: sum((hour) => hour.rawBytes),
+    packBytes: sum((hour) => hour.packBytes),
+    peakHeapMb: Math.max(0, ...hours.map((hour) => hour.peakHeapMb)),
+  })
+  return {
+    name: hourCount(hours.length),
+    state: failed === 0 ? 'all done' : `${count(failed)} failed`,
+    runs: all.runs,
+    notAMatch: all.notAMatch,
+    sync: all.sync,
+    replay: all.replay,
+    raw: all.raw,
+    pack: all.pack,
+    peakHeap: all.peakHeap,
   }
 }

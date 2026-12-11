@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  chartTime,
   compact,
   digestEnds,
   duration,
@@ -9,7 +10,9 @@ import {
   hourDay,
   hourKey,
   initials,
+  megabytes,
   percent,
+  piecesAfter,
   plural,
   rangeTime,
   share,
@@ -205,6 +208,72 @@ describe('duration', () => {
   it('writes a time from one hour in hours', () => {
     expect(duration(3600000)).toBe('1.0 h')
     expect(duration(9000000)).toBe('2.5 h')
+  })
+})
+
+describe('piecesAfter', () => {
+  it('cuts a name after each separator, and keeps the separator with the piece before it', () => {
+    expect(piecesAfter('replay.fixture.PricingAgent', '.')).toEqual(['replay.', 'fixture.', 'PricingAgent'])
+    expect(piecesAfter('replay/fixture/PricingAgent.scala', '/')).toEqual(['replay/', 'fixture/', 'PricingAgent.scala'])
+    expect(piecesAfter('PricingAgent.scala:84', '.')).toEqual(['PricingAgent.', 'scala:84'])
+  })
+
+  it('cuts after any of several separators', () => {
+    expect(piecesAfter('state:/lines/*/pricedAt', '/:')).toEqual(['state:', '/', 'lines/', '*/', 'pricedAt'])
+    expect(piecesAfter('call:price.quote:request/traceId', '/:')).toEqual(['call:', 'price.quote:', 'request/', 'traceId'])
+  })
+
+  it('gives a name without a separator in one piece, and no piece for no name', () => {
+    expect(piecesAfter('UTC', '/')).toEqual(['UTC'])
+    expect(piecesAfter('replay.fixture', '/')).toEqual(['replay.fixture'])
+    expect(piecesAfter('', '/')).toEqual([])
+  })
+
+  it('has no empty piece when the name starts or ends with a separator', () => {
+    expect(piecesAfter('replay.fixture.', '.')).toEqual(['replay.', 'fixture.'])
+    expect(piecesAfter('/lines', '/')).toEqual(['/', 'lines'])
+    expect(piecesAfter('..', '.')).toEqual(['.', '.'])
+  })
+
+  it('gives the whole name back when its pieces are put together', () => {
+    for (const name of ['', 'a', '/', 'a/b', 'a//b/', 'state:/lines/*/pricedAt', 'America/Argentina/ComodRivadavia']) {
+      expect(piecesAfter(name, '/:').join('')).toBe(name)
+    }
+  })
+})
+
+describe('megabytes', () => {
+  it('writes a size in MB with one digit after the point, as the frame "Report, Hours" does', () => {
+    // 249.4 MB and 52.9 MB are the first row of the frame, 6,660.7 MB is its last row.
+    expect(megabytes(261_514_854)).toBe('249.4 MB')
+    expect(megabytes(55_469_671)).toBe('52.9 MB')
+    expect(megabytes(6_984_256_717)).toBe('6,660.7 MB')
+  })
+
+  it('counts 1024 times 1024 bytes as one MB, and keeps the digit when it is zero', () => {
+    expect(megabytes(1024 * 1024)).toBe('1.0 MB')
+    expect(megabytes(312 * 1024 * 1024)).toBe('312.0 MB')
+    expect(megabytes(0)).toBe('0.0 MB')
+  })
+})
+
+describe('chartTime', () => {
+  it('writes a time under a chart in minutes and seconds, as the frame "Report, Resources" does', () => {
+    expect(chartTime(0)).toBe('0:00')
+    expect(chartTime(300)).toBe('5:00')
+    expect(chartTime(600)).toBe('10:00')
+    expect(chartTime(900)).toBe('15:00')
+  })
+
+  it('keeps two digits for the seconds', () => {
+    expect(chartTime(5)).toBe('0:05')
+    expect(chartTime(90)).toBe('1:30')
+  })
+
+  it('writes the hours of a time from one hour', () => {
+    expect(chartTime(3600)).toBe('1:00:00')
+    expect(chartTime(5400)).toBe('1:30:00')
+    expect(chartTime(43_200)).toBe('12:00:00')
   })
 })
 

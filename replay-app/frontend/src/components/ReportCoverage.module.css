@@ -1,0 +1,30 @@
+.tab {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* The two lists at the left, the source at the right. On a narrow page the source goes under the lists. */
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.lists {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  max-width: 320px;
+}
+
+/* One line in a card: coverage was not measured, or the report lists no file. */
+.note {
+  margin: 0;
+  padding: 20px;
+  color: var(--ink-label);
+  font-size: 14px;
+}

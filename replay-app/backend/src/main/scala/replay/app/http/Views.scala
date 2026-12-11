@@ -186,11 +186,13 @@ final case class PointView(
     v: Double
 )
 
+// Two points that are more than `gapSeconds` apart have missing samples between them.
 final case class SeriesView(
     key: String,
     title: String,
     unit: String,
     peak: Double,
+    gapSeconds: Double,
     points: Vector[PointView]
 )
 
@@ -343,6 +345,7 @@ object Views {
           title = series.title,
           unit = series.unit,
           peak = series.peak,
+          gapSeconds = series.gapSeconds,
           points = series.points.map(point => PointView(t = point.t, v = point.v))
         )
       },

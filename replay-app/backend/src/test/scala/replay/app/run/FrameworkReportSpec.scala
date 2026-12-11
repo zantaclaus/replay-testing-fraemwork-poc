@@ -97,6 +97,7 @@ class FrameworkReportSpec extends AnyWordSpec with Matchers {
               title = "Process memory of all JVMs",
               unit = "MB",
               peak = 545.0,
+              gapSeconds = 15.0,
               points = Vector(ReportPoint(t = 0.5, v = 133.0), ReportPoint(t = 5.5, v = 545.0))
             )
           ),

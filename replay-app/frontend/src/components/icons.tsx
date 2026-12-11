@@ -291,6 +291,44 @@ export function ChevronIcon({ size, className }: { size: number; className?: str
   )
 }
 
+// An arrow head that points up: the gap before.
+export function ChevronUpIcon({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M4 10l4-4 4 4" />
+    </svg>
+  )
+}
+
+// A check mark with a heavy line, for a small pill: the rule is approved.
+export function CheckIcon({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M3 8.5l3.2 3.2L13 4.8" />
+    </svg>
+  )
+}
+
 // The mark of a fact of the sign-off: a check mark for good, a cross for bad, a triangle for a warning,
 // and an "i" for a note. Each has its own shape, so colour is not the only sign.
 export function SignOffIcon({ mark, size }: { mark: SignOffMark; size: number }) {

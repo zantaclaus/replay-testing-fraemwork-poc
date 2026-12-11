@@ -1,24 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { getReport } from '../api.ts'
 import type { Replay } from '../api.ts'
-import { reportPanelId, tabId, tabWords } from '../report.ts'
+import { reportPanelId, tabId } from '../report.ts'
 import type { TabKey } from '../report.ts'
 import styles from './ReplayReport.module.css'
+import ReportCoverage from './ReportCoverage.tsx'
+import ReportHours from './ReportHours.tsx'
 import ReportNotAMatch from './ReportNotAMatch.tsx'
 import ReportOverview from './ReportOverview.tsx'
+import ReportResources from './ReportResources.tsx'
+import ReportRules from './ReportRules.tsx'
 import ReportTabs from './ReportTabs.tsx'
-
-// A tab that the App does not show yet. The page of the framework has the same view under the same name.
-function NotBuiltYet({ tab, page }: { tab: TabKey; page: string }) {
-  return (
-    <p className={`card ${styles.note}`}>
-      {`The App does not show the tab ${tabWords[tab]} yet. The report of the framework has it. `}
-      <a href={`${page}#${tab}`} target="_blank" rel="noreferrer">
-        Open the report of the framework
-      </a>
-    </p>
-  )
-}
 
 // The report of a replay that is done: the tabs, and the tab that is open under them.
 // The page asks the App for the report once. The report of a replay that is done does not change.
@@ -64,8 +56,14 @@ export default function ReplayReport({
           <ReportOverview replay={replay} report={report.data} onOpen={openFromPanel} />
         ) : tab === 'not-a-match' ? (
           <ReportNotAMatch report={report.data} zone={replay.zone} />
+        ) : tab === 'rules' ? (
+          <ReportRules rules={report.data.rules} />
+        ) : tab === 'coverage' ? (
+          <ReportCoverage coverage={report.data.coverage} />
+        ) : tab === 'resources' ? (
+          <ReportResources report={report.data} />
         ) : (
-          <NotBuiltYet tab={tab} page={report.data.page} />
+          <ReportHours hours={report.data.hours} zone={replay.zone} />
         )}
       </div>
     </>

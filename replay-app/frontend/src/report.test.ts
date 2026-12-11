@@ -12,9 +12,12 @@ import {
   groupHours,
   groupKey,
   groupsFooter,
+  hourRow,
+  hoursTotal,
   lineCounts,
   manyDays,
   notAMatchChart,
+  ruleHits,
   runIdsTitle,
   signOff,
   tabCount,
@@ -677,7 +680,14 @@ describe('timeAndMemory', () => {
     const resources = [
       { ...sample.resources[0], points: [] },
       // The unit is the one that the report names.
-      { key: 'workerHeapMb', title: 'Largest heap of a worker', unit: 'MiB', peak: 521.6, points: [{ t: 0, v: 521.6 }] },
+      {
+        key: 'workerHeapMb',
+        title: 'Largest heap of a worker',
+        unit: 'MiB',
+        peak: 521.6,
+        gapSeconds: 15,
+        points: [{ t: 0, v: 521.6 }],
+      },
     ]
     expect(timeAndMemory(withReport({ resources }), 1000).slice(3)).toEqual([
       { name: 'Peak heap of a worker', value: '522 MiB' },
@@ -892,5 +902,108 @@ describe('whyNoDifferences', () => {
     expect(whyNoDifferences(group({ reasonKind: 'something new' }), settings)).toBeNull()
     expect(whyNoDifferences(group({ verdict: 'mismatch', reasonKind: 'difference' }), settings)).toBeNull()
     expect(whyNoDifferences(group({ verdict: 'expected', reasonKind: 'approved rules' }), settings)).toBeNull()
+  })
+})
+
+describe('ruleHits', () => {
+  const rule = (changed: Partial<Rule>): Rule => ({ ...sample.rules[0], ...changed })
+
+  it('gives the column "Runs hit" of the frame "Report, Rules"', () => {
+    expect(sample.rules.map(ruleHits)).toEqual([
+      { tone: 'count', text: '1,310' },
+      { tone: 'unused', text: 'never used' },
+      { tone: 'wouldCover', text: 'would cover 28' },
+    ])
+  })
+
+  it('says that an approved rule was never used, whatever it would cover', () => {
+    expect(ruleHits(rule({ status: 'approved', hits: 0, proposedHits: 12 }))).toEqual({ tone: 'unused', text: 'never used' })
+  })
+
+  it('counts one run as a use of an approved rule', () => {
+    expect(ruleHits(rule({ status: 'approved', hits: 1 }))).toEqual({ tone: 'count', text: '1' })
+  })
+
+  it('counts for a rule that is not approved the runs that it would cover, not the runs that it hit', () => {
+    expect(ruleHits(rule({ status: 'proposed', hits: 5, proposedHits: 1200 }))).toEqual({
+      tone: 'wouldCover',
+      text: 'would cover 1,200',
+    })
+    expect(ruleHits(rule({ status: 'proposed', hits: 0, proposedHits: 0 })).text).toBe('would cover 0')
+  })
+
+  it('takes a status that it does not know as not approved', () => {
+    expect(ruleHits(rule({ status: 'draft', hits: 9, proposedHits: 3 }))).toEqual({ tone: 'wouldCover', text: 'would cover 3' })
+  })
+})
+
+describe('the rows of the tab Hours', () => {
+  it('gives the first row of the frame "Report, Hours"', () => {
+    expect(hourRow(sample.hours[0])).toEqual({
+      key: '2026120100',
+      name: '1 Dec 00:00',
+      done: true,
+      failure: null,
+      runs: '4,493',
+      notAMatch: '49',
+      sync: '56.9 s',
+      replay: '1.8 min',
+      raw: '249.4 MB',
+      pack: '52.9 MB',
+      peakHeap: '677 MB',
+    })
+  })
+
+  it('gives the last row of the frame: all hours together, with the highest peak', () => {
+    expect(hoursTotal(sample.hours)).toEqual({
+      name: '24 hours',
+      state: 'all done',
+      runs: '120,000',
+      notAMatch: '1,760',
+      sync: '23.4 min',
+      replay: '46.6 min',
+      raw: '6,660.7 MB',
+      pack: '1,413.0 MB',
+      peakHeap: '733 MB',
+    })
+  })
+
+  it('counts as not a Match every run with another verdict', () => {
+    expect(hourRow(hour('2026120100', 30, 12, 5)).notAMatch).toBe('47')
+  })
+
+  it('says why an hour is not done, and says so when the report has no reason', () => {
+    expect(hourRow(hour('2026120100', 0, 0, 0, false)).failure).toBe('the worker stopped')
+    expect(hourRow({ ...hour('2026120100', 0, 0, 0, false), failure: null }).failure).toBe('no reason recorded')
+    expect(hourRow({ ...hour('2026120100'), failure: 'left from an earlier try' }).failure).toBeNull()
+  })
+
+  it('writes a dash for a time, a size or a heap that the report does not have', () => {
+    const empty = hourRow({ ...hour('2026120100'), syncMs: 0, replayMs: 0, rawBytes: 0, packBytes: 0, peakHeapMb: 0 })
+    expect([empty.sync, empty.replay, empty.raw, empty.pack, empty.peakHeap]).toEqual(['—', '—', '—', '—', '—'])
+    expect(empty.runs).toBe('1,000')
+    expect(empty.notAMatch).toBe('0')
+  })
+
+  it('counts the hours that failed in the last row, and still adds up what they have', () => {
+    const hours = [hour('2026120100', 1), hour('2026120101', 2, 0, 0, false), hour('2026120102', 0, 3, 0, false)]
+    const total = hoursTotal(hours)
+    expect(total.name).toBe('3 hours')
+    expect(total.state).toBe('2 failed')
+    expect(total.runs).toBe('3,000')
+    expect(total.notAMatch).toBe('6')
+    expect(total.replay).toBe('3.0 min')
+    expect([total.sync, total.raw, total.pack, total.peakHeap]).toEqual(['—', '—', '—', '—'])
+  })
+
+  it('counts an hour as failed by its state, not by a reason that it may still hold', () => {
+    const doneWithOldReason = { ...hour('2026120100'), failure: 'left from an earlier try' }
+    const failedWithNoReason = { ...hour('2026120101', 0, 0, 0, false), failure: null }
+    expect(hoursTotal([doneWithOldReason, failedWithNoReason]).state).toBe('1 failed')
+    expect(hoursTotal([doneWithOldReason]).state).toBe('all done')
+  })
+
+  it('names one hour as one hour', () => {
+    expect(hoursTotal([hour('2026120100')]).name).toBe('1 hour')
   })
 })

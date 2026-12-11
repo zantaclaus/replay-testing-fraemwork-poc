@@ -428,25 +428,38 @@ describe('The page of a replay that is done', () => {
     ])
   })
 
-  it('says for each tab that is not built yet where the framework shows it', async () => {
+  it('shows each of the four other tabs under its name, with the data of the report', async () => {
     open()
-    const later: [string, string, string][] = [
-      ['Rules 3', 'Rules', 'rules'],
-      ['Coverage 2 gaps', 'Coverage', 'coverage'],
-      ['Resources', 'Resources', 'resources'],
-      ['Hours 24', 'Hours', 'hours'],
+    const others: [string, string, string][] = [
+      ['Rules 3', 'RulesTable', 'ignore-priced-at'],
+      ['Coverage 2 gaps', 'SourceView', 'replay/fixture/PricingAgent.scala'],
+      ['Resources', 'SettingsList', 'warehouse.maxConcurrentQueries'],
+      ['Hours 24', 'HoursTable', '1 Dec 23:00'],
     ]
 
-    for (const [name, word, view] of later) {
+    for (const [name, component, text] of others) {
       fireEvent.click(await tab(name))
 
       const panel = await screen.findByRole('tabpanel', { name })
-      expect(panel.textContent).toBe(
-        `The App does not show the tab ${word} yet. The report of the framework has it. Open the report of the framework`,
-      )
-      const link = within(panel).getByRole('link', { name: 'Open the report of the framework' })
-      expect(link.getAttribute('href')).toBe(`/api/replays/${id}/report.html#${view}`)
-      expect(link.getAttribute('target')).toBe('_blank')
+      expect(within(panel).getByText(text)).toBeTruthy()
+      expect(panel.contains(await part(component))).toBe(true)
+    }
+  })
+
+  it('names the zone of the replay at the hours of the tab Hours', async () => {
+    open({ tab: 'hours', replay: { zone: 'Asia/Bangkok' } })
+
+    expect(within(await part('HoursTable')).getAllByRole('columnheader')[0].textContent).toBe('Hour (Asia/Bangkok)')
+  })
+
+  it('has no link to the page of the framework, which names things in other words', async () => {
+    open()
+
+    for (const name of ['Overview', 'Not a Match 6', 'Rules 3', 'Coverage 2 gaps', 'Resources', 'Hours 24']) {
+      fireEvent.click(await tab(name))
+      const panel = await screen.findByRole('tabpanel', { name })
+      expect(within(panel).queryAllByRole('link')).toEqual([])
+      expect(panel.innerHTML).not.toContain('report.html')
     }
   })
 
@@ -464,6 +477,14 @@ describe('The page of a replay that is done', () => {
       'GroupList',
       'GroupRow',
       'GroupDetails',
+      'RulesTable',
+      'CoverageSummary',
+      'FileList',
+      'GapList',
+      'SourceView',
+      'ResourceChart',
+      'SettingsList',
+      'HoursTable',
     ]
     const shown = () => names.map((name) => `${name} ${components(name).length}`).filter((line) => !line.endsWith(' 0'))
     open()
@@ -486,6 +507,18 @@ describe('The page of a replay that is done', () => {
 
     fireEvent.click((await groupRows())[0])
     expect(shown()).toEqual(['ReportTabs 1', 'GroupFilters 1', 'GroupList 1', 'GroupRow 6', 'GroupDetails 1'])
+
+    fireEvent.click(await tab('Rules 3'))
+    expect(shown()).toEqual(['ReportTabs 1', 'RulesTable 1'])
+
+    fireEvent.click(await tab('Coverage 2 gaps'))
+    expect(shown()).toEqual(['ReportTabs 1', 'CoverageSummary 1', 'FileList 1', 'GapList 1', 'SourceView 1'])
+
+    fireEvent.click(await tab('Resources'))
+    expect(shown()).toEqual(['ReportTabs 1', 'ResourceChart 4', 'SettingsList 1'])
+
+    fireEvent.click(await tab('Hours 24'))
+    expect(shown()).toEqual(['ReportTabs 1', 'HoursTable 1'])
   })
 })
 

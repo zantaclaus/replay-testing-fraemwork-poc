@@ -45,6 +45,22 @@ export function plural(value: number, word: string): string {
   return `${count(value)} ${value === 1 ? word : `${word}s`}`
 }
 
+// The pieces of a name, each one up to and with one of the given separators: "replay.", "fixture." and
+// "PricingAgent" for a class name and a dot. A page lets a long name go on in the next line between two pieces,
+// so that it breaks where a reader would break it.
+export function piecesAfter(text: string, separators: string): string[] {
+  const pieces: string[] = []
+  let start = 0
+  for (let index = 0; index < text.length; index += 1) {
+    if (separators.includes(text[index])) {
+      pieces.push(text.slice(start, index + 1))
+      start = index + 1
+    }
+  }
+  if (start < text.length) pieces.push(text.slice(start))
+  return pieces
+}
+
 // A large count in short, like 120K or 1.50M. A count under 100,000 is written in full.
 export function compact(value: number): string {
   // 999,500 is the first count that would read 1000K.
@@ -58,6 +74,21 @@ export function duration(ms: number): string {
   if (ms >= 3_600_000) return `${(ms / 3_600_000).toFixed(1)} h`
   if (ms >= 90_000) return `${(ms / 60_000).toFixed(1)} min`
   return `${(ms / 1000).toFixed(1)} s`
+}
+
+// A size in MB with one digit after the point, like 249.4 MB or 6,660.7 MB.
+export function megabytes(bytes: number): string {
+  const megabyte = 1024 * 1024
+  return `${(bytes / megabyte).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
+}
+
+// A time on the axis of a chart, counted from its start: 5:00 is five minutes, 1:30:00 is an hour and a half.
+export function chartTime(seconds: number): string {
+  const whole = Math.round(seconds)
+  const hours = Math.floor(whole / 3600)
+  const minutes = Math.floor((whole % 3600) / 60)
+  const two = (value: number) => String(value).padStart(2, '0')
+  return hours > 0 ? `${hours}:${two(minutes)}:${two(whole % 60)}` : `${minutes}:${two(whole % 60)}`
 }
 
 // The share of a part, like 98.54%. A share under 0.1% gets one more digit, like 0.039%,

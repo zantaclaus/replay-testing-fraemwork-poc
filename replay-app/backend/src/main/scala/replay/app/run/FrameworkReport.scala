@@ -93,12 +93,14 @@ final case class ReportPoint(
     v: Double
 )
 
-// One measure over the time of the replay step, like the memory of all JVMs.
+// One measure over the time of the replay step, like the memory of all JVMs. Two points that are more than
+// `gapSeconds` apart have missing samples between them: a chart breaks its line there.
 final case class ReportSeries(
     key: String,
     title: String,
     unit: String,
     peak: Double,
+    gapSeconds: Double,
     points: Vector[ReportPoint]
 )
 
