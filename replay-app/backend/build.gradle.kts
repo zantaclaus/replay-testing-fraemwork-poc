@@ -10,6 +10,11 @@ val replayRuntime: Configuration by configurations.creating {
     isCanBeConsumed = false
 }
 
+// The small program that starts npm for the pages. It is not a part of the App.
+val npmStarter: Configuration by configurations.creating {
+    isCanBeConsumed = false
+}
+
 dependencies {
     implementation(libs.scala.library)
     implementation(libs.tapir.netty.server)
@@ -26,6 +31,8 @@ dependencies {
 
     replayRuntime(project(":replay-framework"))
     replayRuntime(project(":replay-app-adapter-lister"))
+
+    npmStarter(project(":replay-app-npm-starter"))
 
     testImplementation(libs.scalatest)
     testRuntimeOnly(libs.scalatest.junit.runner)
@@ -108,24 +115,34 @@ val demoImages = tasks.register<Sync>("demoImages") {
 }
 
 // The pages are built with npm. Only `run` needs them: `build` and `test` work without Node.
+//
+// A task does not start npm itself. It starts replay.app.npm.NpmMain in a JVM of its own, and that program starts
+// npm. So npm is found on the PATH of the terminal, also when the Gradle daemon was started before Node was
+// installed. When Node is missing or too old, the program says so in plain words.
 val frontendDirectory = layout.projectDirectory.dir("../frontend")
-val npm = if (org.gradle.internal.os.OperatingSystem.current().isWindows) "npm.cmd" else "npm"
 
-val frontendInstall = tasks.register<Exec>("frontendInstall") {
+// What every npm task shares: it starts `npm <arguments>` in the folder of the pages.
+fun JavaExec.npm(vararg arguments: String) {
+    classpath = npmStarter
+    mainClass.set("replay.app.npm.NpmMain")
+    workingDir = frontendDirectory.asFile
+    jvmArgs("-Xmx64m", "-XX:-HeapDumpOnOutOfMemoryError")
+    args(*arguments)
+}
+
+val frontendInstall = tasks.register<JavaExec>("frontendInstall") {
     group = "replay app"
     description = "Installs the packages of the pages."
-    workingDir = frontendDirectory.asFile
-    commandLine(npm, "ci")
+    npm("ci")
     inputs.files(frontendDirectory.file("package.json"), frontendDirectory.file("package-lock.json"))
     outputs.file(frontendDirectory.file("node_modules/.package-lock.json"))
 }
 
-val frontendBuild = tasks.register<Exec>("frontendBuild") {
+val frontendBuild = tasks.register<JavaExec>("frontendBuild") {
     group = "replay app"
     description = "Builds the pages into replay-app/frontend/dist."
     dependsOn(frontendInstall)
-    workingDir = frontendDirectory.asFile
-    commandLine(npm, "run", "build")
+    npm("run", "build")
     inputs.dir(frontendDirectory.dir("src"))
     inputs.dir(frontendDirectory.dir("public"))
     inputs.files(
@@ -137,12 +154,11 @@ val frontendBuild = tasks.register<Exec>("frontendBuild") {
 }
 
 // The specs of the pages run with Node. They are not a part of `build`, so that a build needs no Node.
-tasks.register<Exec>("frontendTest") {
+tasks.register<JavaExec>("frontendTest") {
     group = "replay app"
     description = "Runs the specs of the pages."
     dependsOn(frontendInstall)
-    workingDir = frontendDirectory.asFile
-    commandLine(npm, "test")
+    npm("test")
 }
 
 // Every -PreplayApp.<name>=<value> becomes the setting replayApp.<name> of the App.

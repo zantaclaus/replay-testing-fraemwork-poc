@@ -18,6 +18,8 @@ Then open http://localhost:8080. Stop the App with Ctrl+C.
 
 The first start takes a few minutes, because Gradle and npm download what they need. The command builds the framework, the demo images and the pages, and then it starts the server.
 
+When Node is missing or too old, the command stops and says what to do. Install Node, check it with `node -v`, and run the command again.
+
 ## Try it
 
 1. The first page is **Replays**: the list of all replays. It is empty at first. Press **New replay**.
@@ -156,7 +158,13 @@ replay-app/
       listbox.ts           the keys of a list in which one option is picked
       clipboard.ts         how Copy link puts the address on the clipboard
   adapter-lister/          a small program that prints the adapters of an image. It runs in a JVM of its own
+  npm-starter/             a small program that starts npm for the pages. It runs in a JVM of its own
 ```
+
+The build does not start npm itself. It starts `NpmMain` of `npm-starter/`, and that program starts npm. There are two reasons:
+
+- **npm is found on the PATH of your terminal.** Gradle keeps a background process, the daemon, and it looks for a program on the PATH that the daemon was started with. A daemon from before Node was installed does not find npm. The small program is started new each time, so it does.
+- **A missing Node gets a plain message.** Before npm starts, the program asks Node for its version. `package.json` names the oldest version that works, under `engines`. When Node is missing or older, the program says so and tells what to do.
 
 ## The look of the pages
 
@@ -245,6 +253,8 @@ Open http://localhost:5173. A change in a page shows at once. The calls to `/api
 ```
 
 The backend has 114 specs. One of them starts the whole App, starts a replay of 2 made-up hours over HTTP and reads the report. The specs need no Node, and they run with `./gradlew build` too.
+
+The program that starts npm has 29 specs. They need no Node either, and they run with `./gradlew build` too.
 
 ```bash
 ./gradlew :replay-app-backend:frontendTest

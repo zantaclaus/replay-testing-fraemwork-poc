@@ -12,7 +12,9 @@ dependencyResolutionManagement {
 include("engine-standin", "replay-framework")
 
 // replay-app/adapter-lister: prints the adapters of an image, in a JVM of its own
+// replay-app/npm-starter   : starts npm for the pages, in a JVM of its own
 // replay-app/backend       : the Replay App demo (see replay-app/README.md). Its pages are in replay-app/frontend
-include("replay-app-adapter-lister", "replay-app-backend")
+include("replay-app-adapter-lister", "replay-app-npm-starter", "replay-app-backend")
 project(":replay-app-adapter-lister").projectDir = file("replay-app/adapter-lister")
+project(":replay-app-npm-starter").projectDir = file("replay-app/npm-starter")
 project(":replay-app-backend").projectDir = file("replay-app/backend")
