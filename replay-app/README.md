@@ -4,7 +4,7 @@ A small web app that starts a replay with a button, follows it on a page of its 
 
 It is a demo of the user journey in the design "Replay user journey". The replay is real: the framework of this repository runs it. The image registry, the warehouse and the login are stand-ins or left out, so the demo runs on one laptop and holds made-up data only.
 
-The pages get the look of the design "Replay App" step by step. The top bar, the list of replays, the page New replay and the page of one replay have it now. So do the tabs of the report and its first two tabs, Overview and Not a Match. The other four tabs link to the report of the framework. See [The look of the pages](#the-look-of-the-pages).
+The pages have the look of the design "Replay App": the top bar, the list of replays, the page New replay, the page of one replay, and the report with its six tabs. See [The look of the pages](#the-look-of-the-pages).
 
 ## Start it
 
@@ -29,7 +29,10 @@ The first start takes a few minutes, because Gradle and npm download what they n
 7. When the replay is done, the page shows the report in six tabs.
    - **Overview** shows the share of each verdict, the runs that are not a Match for each hour, the sign-off, the largest groups, the coverage, and the time and memory.
    - **Not a Match** lists the groups of runs that are not a Match. Pick a verdict or type a word to filter them. Press a group to see the differences of its first run and its run ids.
-   - **Rules**, **Coverage**, **Resources** and **Hours** are not built yet. Each of them has a link to the same view of the report of the framework.
+   - **Rules** lists the rules of the comparison: what each one accepts, why, and how many runs it covered. The demo images have no rule, so the tab says "This replay has no rule. Every difference is a Mismatch."
+   - **Coverage** shows how much of the code of the task handler the replayed runs ran. It opens on the first gap: a line that was never run, or only partly run. Press a gap in the list, or **Next gap**, to see its line in the source.
+   - **Resources** shows four charts of memory and disk over the time of replaying, and the settings of the replay.
+   - **Hours** has one row for each hour of the time range, with its runs, its times and its sizes. The last row is for all hours together.
 8. Press **Copy link** to copy the address of the page. The address keeps the open tab, like `/replays/<replay id>?tab=not-a-match`. Press **Replay again**: New replay opens with the same task handler and time range. Pick the other build of `demo/task-service` and press **Start**.
 9. Start one more replay while another one runs. It waits in the queue, and its page tells its place: "Position 1 in the queue. 1 of 1 worker is busy."
 10. Go back to **Replays**. The list shows the newest replay first. A replay that runs shows its hours so far, like 14/24 h. A replay that is done shows the count of each verdict. The list updates by itself.
@@ -116,10 +119,12 @@ The page http://localhost:8080/docs shows every endpoint and lets you call it.
 | `GET /api/replays` | The newest 200 replays, the newest first. A replay that runs has its hours so far |
 | `GET /api/replays/{id}` | One replay: its state, and its place in the queue or its progress. For a failed replay: whether it stopped before its first run |
 | `GET /api/replays/{id}/report` | The report of a replay that is done: the totals, the groups of runs that are not a Match, the rules, the hours, the coverage, the resources and the timings. A replay with no report answers 404 and says why |
-| `GET /api/replays/{id}/report.html` | The report page, as the framework wrote it |
+| `GET /api/replays/{id}/report.html` | The report page, as the framework wrote it. No page of the App links to it |
 | `GET /api/settings` | What the pages must know: the zone, the longest time range and the name of the user |
 
 Every error is JSON with one field, `message`.
+
+In the report, each series of the resources has `gapSeconds`, as the framework wrote it. Two samples that are further apart than that have missing samples between them. A chart breaks its line there.
 
 ## Layout
 
@@ -145,7 +150,10 @@ replay-app/
       format.ts            the fixed words, and how a time or a number is written
       newReplay.ts         the rules of the page New replay: the search, the time range, the line under Start
       replay.ts            the rules of the page of one replay: the steps, the bars of hours, the line of each state
-      report.ts            the rules of the report: the tabs, the tiles, the chart, the sign-off, the filter of the groups
+      report.ts            the rules of the report: the tabs, the tiles, the chart, the sign-off, the filter of the groups, the rows of the rules and of the hours
+      coverage.ts          the rules of the tab Coverage: the files, the gaps, the source of a file with a mark on each line
+      resources.ts         the rules of the tab Resources: how the samples of a measure become a chart
+      listbox.ts           the keys of a list in which one option is picked
       clipboard.ts         how Copy link puts the address on the clipboard
   adapter-lister/          a small program that prints the adapters of an image. It runs in a JVM of its own
 ```
@@ -165,7 +173,7 @@ The look comes from the design "Replay App": its handoff document and its frames
 | New replay, and New replay from Replay again | Built |
 | One replay: Queued, Pulling data, Replaying, Failed | Built |
 | The report: its six tabs, Overview and Not a Match | Built |
-| The report: Rules, Coverage, Resources and Hours | Not built yet. Each tab says so in one line, and links to the same view of the report of the framework |
+| The report: Rules, Coverage, Resources and Hours | Built |
 
 A built page differs from its frame in a few places, on purpose:
 
@@ -193,6 +201,22 @@ The report differs from its frames in these places, on purpose:
 - **Wall time is the time from the start of the replay to its end**, with the pull.
 - **A screen reader gets full names.** It reads a tab as "Hours 24", a chip as "Mismatch 3", and a group as one sentence: "Mismatch: state /total changed, difference. 470 runs, 4.84% of all runs. Hours 00:00 to 23:00."
 - **A narrow window still works.** The frames are 1280 px wide. Under 840 px the five tiles stand in two columns. Under 940 px the list of groups scrolls sideways.
+
+The tabs Rules, Coverage, Resources and Hours differ from their frames in these places, on purpose:
+
+- **The table of hours names its zone:** "Hour (UTC)".
+- **The charts say "MB over the 17 minutes of replaying".** The frame says "since the replay started". The framework measures while it replays the runs, so the time of the pull is not on the charts.
+- **The lists of files and of gaps are lists with one picked option.** The frame has one button for each file and each gap. In the App the Tab key reaches one option of a list, and the arrow keys, Home and End move from there. So a list of hundreds of files is one stop for the keyboard.
+- **The source view holds the whole file.** The frame shows thirty lines. The App shows thirty lines at a time in a window that scrolls, with the line of the picked gap in the middle. The keyboard reaches the window, and the arrow keys scroll it.
+- **The gaps stand in the order of the files:** the file with the most gaps first, and down each file. **Previous gap** and **Next gap** go around the two ends of the list.
+- **A list of gaps says when it is only a part.** The report of the framework keeps 500 gaps at most. Then a line under the list says so, like "The list holds 500 of the 1,234 gaps. The source of a file marks every gap of the file."
+- **A long name goes on in the next line at a fitting place:** a class name and a file name after a dot, a path after a slash, a long pattern of a rule after a slash or a colon. In the frame, a long class name runs out of its card.
+- **A count of zero has no warning colour.** The frame writes the count of "partly run" in amber and the count of "never run" in red. The App does so only when there is such a line.
+- **The verdict of the coverage has three looks:** "Covered" in green with a check mark, "Not covered" in red with a cross, "No verdict" in amber with a triangle. The frame shows "No verdict" only.
+- **A chart shows what is missing.** Its line breaks where samples are missing, and a sample with no neighbour is a dot. The four charts share one scale of time. Values from 10,000 are written in short, like 100K.
+- **An hour that failed says why,** in a row of its own. A dash stands for a time or a size that the report does not have. An hour that was already in the App is not pulled again, so its Sync is a dash.
+- **Every tab says when it has nothing to show:** "This replay has no rule. Every difference is a Mismatch.", "Coverage was not measured in this replay.", "The report has no samples of memory or disk."
+- **A narrow window still works.** The table of rules keeps 920 px and scrolls sideways in its card. Under 840 px the charts stand under each other. On a narrow page the source goes under the two lists.
 
 ## Work on the pages
 
@@ -226,7 +250,7 @@ The backend has 114 specs. One of them starts the whole App, starts a replay of 
 ./gradlew :replay-app-backend:frontendTest
 ```
 
-The pages have 298 specs. They show a page with the sample data of the design, use it as a user would, and check what is on it. They need Node but no running App. They are not a part of `./gradlew build`, so that a build needs no Node.
+The pages have 486 specs. They show a page with the sample data of the design, use it as a user would, and check what is on it. They need Node but no running App. They are not a part of `./gradlew build`, so that a build needs no Node.
 
 ## What the demo is built with
 
@@ -252,7 +276,7 @@ The constraints in [docs/0-requirements.md, section 6](../docs/0-requirements.md
 
 The four data rules hold in the demo too:
 
-1. **Recorded production data never leaves the App.** The demo holds made-up data only. Its folder must be outside any repository. The App itself reads no recorded run. It shows counts, hour keys, run ids and the report as the framework wrote it. In that report, a value of a recorded field is there only when the field is on the allowlist of the adapter. Every other field shows its type, like string(20). The App keeps the report in no database and writes it to no log.
-2. **Logins live only in the environment.** The App has one login, for its database.
+1. **Recorded production data never leaves the App.** The demo holds made-up data only. Its folder must be outside any repository. The App itself reads no recorded run. It shows counts, hour keys, run ids and the report as the framework wrote it. In that report, a value of a recorded field is there only when the field is on the allowlist of the adapter. Every other field shows its type, like string(20). The tab Coverage shows the source of the code that the replay measures, as the report holds it. That is code, not a recorded run. The App keeps the report in no database and writes it to no log.
+2. **Logins live only in the environment.** The App has one login, for its database. The tab Resources lists the seven settings that the framework writes into its report. None of them is a login.
 3. **No guard is weakened.** Every replay runs the pre-checks of the framework. A Mismatch is shown as a Mismatch.
 4. **The production classpath of MPBE must not load fakes.** The demo has no MPBE. Its image is built from test code of the framework only.
