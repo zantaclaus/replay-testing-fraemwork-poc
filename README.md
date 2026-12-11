@@ -78,6 +78,7 @@ The options people use most:
 | No local store | `-Preplay.retain=none` | every pack is deleted right after its replay |
 | A small store | `-Preplay.storeMaxGb=50` | packs of older hours are evicted to make room |
 | No coverage measurement | `-Preplay.coverage=false` | replay workers start without the coverage agent |
+| The whole session on one screen | start with `./gradlew -q --console=plain` | a live panel is drawn in place on the terminal, and the lines go to `console.log` in the session folder. See [While it runs](#the-same-on-one-screen) |
 | Progress lines more or less often | `-Preplay.progressSeconds=10` | the progress lines come every 10 seconds, not every 30. With 0, only the lines for changes are printed |
 | Another limit for a stalled hour | `-Preplay.stalledAfterSeconds=300` | an hour with no new data for this long gets a warning. The default is 120 |
 | Reports in another folder | `-Preplay.reportRoot=/some/folder` | inside a git work tree, a folder that git does not ignore is refused |
@@ -106,6 +107,45 @@ A session says every 30 seconds how far it is. These lines are from a pull of 8 
 
 Every line is explained in [docs/7-live-progress.md, section 7.6](docs/7-live-progress.md#76-what-the-console-shows).
 
+### The same on one screen
+
+Start the same command with two more flags, `-q --console=plain`, and the session shows a live panel in place of the lines:
+
+```bash
+./gradlew -q --console=plain :<agent-module>:replay -Preplay.agent=<agent> -Preplay.days=14
+```
+
+The panel is the whole session on one screen. It is on the terminal of the session, and it is drawn again in place every second. This is a real screen of a `replay` over the same 8 hours, in a later run, just after the held hour is reported as stalled:
+
+```
+session 20261203-144316-9939 · 2026112712 to 2026112720 (8 hours)                            14:51:53 · 8m 35s
+--------------------------------------------------------------------------------------------------------------
+pulling     [############........]  64%   about 4 min left (1 hour stalled) · 165 runs/s · 36 MB/s
+            4 of 8 hours · 101,089 of 155,622 runs (64%) · 23.4 GB of rows
+in flight   2026112716 [#########...........]  48%   10,000 of 20,651 runs   STALLED 2m 00s
+            2026112717 [###########.........]  58%   14,000 of 23,821 runs
+            2026112718 [########............]  44%   12,000 of 27,166 runs
+            2026112719 [######..............]  34%   10,000 of 28,895 runs
+
+replaying   [#######.............]  35%   waiting for the pull
+            4 of 8 hours · 55,089 of 155,622 runs (35%)
+
+changes     14:51:53  hour 2026112716 pull STALLED · no new data for 2m 00s at 10,000 of 20,651 runs · the wor
+            14:50:34  hour 2026112715 done (4/8) · 55,089 runs · match 96.08% · expected difference 1.54% · mi
+            14:49:26  hour 2026112714 done (3/8) · 37,413 runs · match 96.13% · expected difference 1.57% · mi
+
+hours       00     06     12     18
+20261127                  ####!p pp
+            # replayed   r replaying   = in the store   p pulling   . waiting   ! stalled   x failed
+```
+
+- **One command in one terminal.** There is nothing else to start. When the session has ended, the last screen stays, and the result lines of the command are printed under it.
+- **The lines are in a file.** While the panel is up, the lines of this section are not printed. Every session writes them to `console.log` in its session folder, with the panel and without it. A line under the last screen gives the path.
+- **It needs `-q --console=plain`,** because Gradle passes a screen that is drawn in place on only with these two flags. Without them the session prints its lines, and one line that names the flags. The terminal must be 110 columns wide, and 30 lines show everything.
+- **Not for a file or a CI log.** A session whose output is not a terminal is started without the two flags.
+
+The panel is explained in [docs/7-live-progress.md, section 7.12](docs/7-live-progress.md#712-the-live-panel).
+
 ## The real warehouse
 
 The JDBC source is built, and it has never been run against a real warehouse. To try it:
@@ -125,7 +165,7 @@ Then add `-Preplay.source=jdbc -Preplay.warehouse.url=jdbc:mysql://<host>:<port>
 ```
 ~/replay-data/                                     recorded data and results, outside any repository
   store/<agent>/<yyyyMMdd>/<HH>/                   runs.jsonl.gz, runs.idx, manifest.json     one pack per hour
-  sessions/<session>/                              session.json, resources.csv, units/<hour>/...
+  sessions/<session>/                              session.json, resources.csv, console.log, units/<hour>/...
 
 <agent-module>/build/reports/replay/<session>/     report.html, report.md, report.json, gaps.json
 ```
@@ -145,7 +185,7 @@ docs/                            the requirements and the design
 
 ## Status
 
-Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R16, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, live progress on the console, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 592 specs on this branch. One of them replays a small test agent end to end, worker JVMs included. The sample agent, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
+Every functional, non-functional and security [requirement](docs/0-requirements.md) (R1 to R16, N1 to N7, S1 to S5) is built: the pipeline with child JVMs and the local store, strict downstream answers, rules and verdicts, coverage with a gap list and a line-by-line source view, resource charts, live progress as lines and as a live panel, cleanup and eviction, the JDBC source, and seven commands. `./gradlew build` runs 652 specs on this branch. One of them replays a small test agent end to end, worker JVMs included. The sample agent, with 19 more specs, is on the branch `feature/sample-agent-adapter`.
 
 What is not proven:
 

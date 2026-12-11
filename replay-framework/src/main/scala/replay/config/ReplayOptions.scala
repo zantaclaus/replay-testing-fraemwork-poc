@@ -19,9 +19,24 @@ final case class ReplayOptions(values: Map[String, String]) {
   def asArguments: Vector[String] = values.toVector.sortBy(_._1).map { case (name, value) => s"--$name=$value" }
 
   def updated(name: String, value: String): ReplayOptions = copy(values = values.updated(name, value))
+
+  // What the engineer asked for: the options without those that the Gradle tasks add. A session remembers these.
+  def fromEngineer: Map[String, String] = values -- ReplayOptions.GradleStart
+
+  // Gradle passes on output that is drawn in place only in its quiet mode with the plain console, and the Gradle
+  // tasks say how Gradle was started. A command that no Gradle task started cannot know its terminal, so it does
+  // not draw.
+  def drawsInPlace: Boolean =
+    get(ReplayOptions.GradleConsole).exists(_.equalsIgnoreCase("plain")) &&
+      get(ReplayOptions.GradleLogLevel).exists(_.equalsIgnoreCase("quiet"))
 }
 
 object ReplayOptions {
+  // Not given by the engineer: the Gradle tasks add how Gradle was started.
+  val GradleConsole = "gradleConsole"
+  val GradleLogLevel = "gradleLogLevel"
+  private val GradleStart = Set(GradleConsole, GradleLogLevel)
+
   // Options that steer a command. They are not settings.
   private val CommandOptions = Set(
     "agent",
@@ -44,7 +59,7 @@ object ReplayOptions {
     "store",
     "all",
     "batchSizes"
-  )
+  ) ++ GradleStart
 
   // Short option names for the settings people change most.
   private val SettingAliases = Map(

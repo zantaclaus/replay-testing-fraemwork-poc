@@ -74,7 +74,9 @@ Three words are used in one meaning only, here and in all other documents:
     - **The pull:** hours pulled of the hours to pull, runs pulled of the runs that the pre-check counted, bytes received, the speed in runs and in MB per second, an estimate of the time left, and each hour in flight with its share.
     - **The replay:** when no pull is left, the same for the replay: hours and runs replayed of the total, the speed, and an estimate of the time left.
     - **Slow and stalled:** an hour that runs at under half the usual speed is marked slow. An hour with no new data for longer than a limit (default 2 minutes) is reported as stalled, with the time it has been silent. The tool reports it and does not stop it. The limit is a setting.
-    - **Whole lines:** every update is a complete line. Nothing is drawn again in place, so the output reads the same in a terminal, under Gradle and in a file.
+    - **Whole lines:** unless the engineer asks for the live panel, every update on the console of a session is a complete line. Nothing is drawn again in place, so the output reads the same in a terminal, under Gradle and in a file.
+    - **A live panel:** the same numbers on one screen that is drawn again in place, on the terminal of the session. A session that is started with `./gradlew -q --console=plain` draws it by itself, every second. There is no second command to start. The lines of the session then go to a file in its folder, and the result lines are printed under the last screen.
+    - **The lines are kept:** every session writes the lines of its console to a file in its folder, with the panel and without it.
     - **Counts only:** a progress line holds counts, sizes, times, speeds, hour keys and fixed words. Never a payload, a run id, or a text that comes from recorded data or from an error of the warehouse (S2).
     - **No extra load:** the progress is made from the rows that the pull receives anyway and from the counts of the pre-check. It adds no warehouse query (N2).
 

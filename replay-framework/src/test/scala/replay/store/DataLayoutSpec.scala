@@ -69,6 +69,10 @@ class DataLayoutSpec extends AnyWordSpec with Matchers {
           .resolve("sync-progress.json")
     }
 
+    "put the lines of a session into a file of its folder" in {
+      layout.consoleLog(session) shouldBe dataRoot.resolve("sessions").resolve(session).resolve("console.log")
+    }
+
     "put the report of a session under the report root" in {
       Vector(layout.reportRoot, layout.reportDirectory(session)) shouldBe Vector(
         reportRoot,

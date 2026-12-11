@@ -2,6 +2,8 @@
 
 This document is the design of the live progress (R16). The design is built. Section 7.8 lists the classes, section 7.9 says how to try it, and section 7.11 says where the code differs from the first version of this design.
 
+Section 7.12 is the design of the live panel: a second view of the same progress, on one screen that is drawn again in place, on the terminal of the session. It is built too, and it has its own lists of classes and specs.
+
 It answers one question: **what does the engineer see while data streams from the warehouse?** It covers the commands `replay` and `replaySync`.
 
 Read [2-architecture.md, section 2.4](2-architecture.md#24-process-model) first for the process model: one scheduler JVM, and one worker JVM for each step of each hour.
@@ -12,7 +14,8 @@ The design in short:
 - **The scheduler prints them.** Every 30 seconds it reads these files and prints the totals of the pull, and a line with a bar for every hour in flight. The first lines come after 5 seconds.
 - **Silence gets a name.** An hour with no new data for 2 minutes is reported as `STALLED`, with the time it has been silent. The tool reports it and does not stop it.
 - **The constraints hold.** Whole lines only, counts only (S2), and no new warehouse query (N2).
-- **The size of the change:** 7 new source files, 13 changed classes, 4 settings, one new requirement (R16). The interface to the warehouse does not change.
+- **One screen, with two Gradle flags.** A session that is started with `./gradlew -q --console=plain` shows the same progress as one screen, which it draws again in place on its own terminal every second. Its lines then go to a file (section 7.12).
+- **The size of the change, without the panel:** 7 new source files, 13 changed classes, 4 settings, one new requirement (R16). The interface to the warehouse does not change.
 
 ## 7.1 The problem
 
@@ -89,7 +92,7 @@ The progress must not add load to the warehouse (N2). Everything it needs is alr
 
 ## 7.4 Decisions
 
-The four decisions of this design are in [3-decisions.md](3-decisions.md), each with the options that were considered and their pros and cons.
+The decisions of this design are in [3-decisions.md](3-decisions.md), each with the options that were considered and their pros and cons.
 
 | Decision | Question | Choice |
 |---|---|---|
@@ -97,6 +100,7 @@ The four decisions of this design are in [3-decisions.md](3-decisions.md), each 
 | [D17](3-decisions.md#d17-what-the-console-prints-and-when) | What does the console print, and when? | On a timer: a totals line, and a line with a bar for every hour in flight. At once: a line when something changes. Every 30 seconds, the first lines after 5 seconds |
 | [D18](3-decisions.md#d18-how-slow-and-stalled-are-told-apart) | How are slow and stalled told apart? | Fixed limits, one setting each. Stalled: no new data for 2 minutes. Slow: under half the speed of the other hours |
 | [D19](3-decisions.md#d19-what-the-tool-does-about-a-stalled-hour) | What does the tool do about a stalled hour? | It only reports it. What ends a stalled hour stays as it was |
+| [D20](3-decisions.md#d20-how-a-live-panel-reaches-the-screen) | How does a live panel reach the screen? | The session draws it on its own terminal, when Gradle is started with `-q --console=plain`. Its lines then go to a file (section 7.12) |
 
 ## 7.5 The design
 
@@ -157,6 +161,7 @@ The file holds counts, an hour key and fixed words. It has no field for free tex
 - **Time left is an estimate.** It assumes the speed of the last 2 minutes. The last hours of a window run with fewer than 4 streams, so the end can differ.
 - **A stalled hour is left out of the time left,** and the line says so: `about 4 min left (1 hour stalled)`. When only stalled hours remain, it says `time left not known (1 hour stalled)`.
 - **The replay has the same numbers, without bytes.** Its speed is the runs replayed in the last 2 minutes, per second. Hours that a resumed session finds finished count as replayed from the start.
+- **A rest is left out of the speed.** A stage rests while none of its hours is in flight: a replay that has replayed every pulled hour waits for the pull. When it works again, its speed is measured from that moment, and for the first 30 seconds the time left is not known. A speed over the last 2 minutes, with the rest in them, would be far too low. This rule came with the live panel (section 7.12).
 - **One printer.** The reporter prints every progress line and every hour line, one after the other. So the lines of a heartbeat always stay together.
 
 ### Slow and stalled
@@ -197,7 +202,7 @@ The interval of the lines should stay well above the interval of the workers. To
 
 | Constraint | How |
 |---|---|
-| Whole lines (Gradle `JavaExec`) | Every update is a line through the logging helper. A bar is plain characters on such a line, and it is printed again at every interval. Nothing is drawn again in place. The output reads the same in a terminal, under Gradle and in a file |
+| Whole lines (Gradle `JavaExec`) | Every update is a line through the logging helper. A bar is plain characters on such a line, and it is printed again at every interval. Nothing is drawn again in place, unless the session is started with the two flags of the live panel (section 7.12). Without them the output reads the same in a terminal, under Gradle and in a file |
 | Counts only (S2) | The file has number fields, an hour key and fixed words. The console prints only what is built from them. The text of a worker never reaches the console: a failed hour names its step log, as before |
 | No new query (N2) | Section 7.3 |
 | Data stays local (S1) | The file is in the session folder, under the data root |
@@ -209,6 +214,8 @@ The interval of the lines should stay well above the interval of the workers. To
 ## 7.6 What the console shows
 
 The lines that the tool printed before stay as they are. New are the lines `pulling`, `in flight`, `replaying` and `hour ... pulled`, the lines about a stalled hour, and `counting runs` in the pre-check.
+
+The examples of this section were captured before the live panel was built. A session that pulls or replays now prints one more line, after its `store` line or its `sync` line: `live panel`, which says how to start the session with the panel (section 7.12). No other line changed: the runs were made again, and they print the same kinds of lines, and this one more.
 
 Every example of this section is real output of the code. The runs used the stand-in warehouse with made-up data, with the source model in real time, on a machine with 4 cores. Only the paths are shortened, and `...` marks lines that are left out here. One example is made up, and it says so. In these captures the separator `·` came out as `?`, because the console was not UTF-8 (section 7.10). It is put back here.
 
@@ -494,12 +501,14 @@ Where the other documents hold it:
 
 | Document | Section | What is there |
 |---|---|---|
-| [1-user-journey.md](1-user-journey.md) | 1.4, step 1, and 1.5 | The lines in the journey, and the row "A pull sends nothing for 2 minutes" |
-| [2-architecture.md](2-architecture.md) | 2.4, 2.5, 2.11, 2.16 | The progress file in the process model and in the layout, the four settings, the row for R16 |
-| [3-decisions.md](3-decisions.md) | D16 to D19 | The decisions |
-| [4-code-design.md](4-code-design.md) | 4.3, 4.4, 4.6, 4.8 | The package `replay.progress`, the classes on the path of a run, the knobs of the stand-in warehouse, the status |
+| [1-user-journey.md](1-user-journey.md) | 1.4, step 1, and 1.5 | The lines in the journey, the live panel with its two flags, and the row "A pull sends nothing for 2 minutes" |
+| [2-architecture.md](2-architecture.md) | 2.4, 2.5, 2.11, 2.15, 2.16 | The progress file and the file of the lines in the process model and in the layout, the five settings, the row for R16 |
+| [3-decisions.md](3-decisions.md) | D16 to D20 | The decisions |
+| [4-code-design.md](4-code-design.md) | 4.3, 4.4, 4.6, 4.8 | The package `replay.progress`, where to look when the panel is wrong, the classes on the path of a run, the knobs of the stand-in warehouse, the status |
 
 ## 7.8 Classes that changed
+
+This is the list for the progress lines of sections 7.5 and 7.6. The live panel came after them, and section 7.12 has its own list. Three files that are named under "Not changed" here were changed for the panel: `ReplayCommand`, `ReplayLogger` and the Gradle script.
 
 ### New
 
@@ -543,7 +552,7 @@ Where the other documents hold it:
 
 ### Specs
 
-All of it runs on made-up data, with no warehouse (S5).
+All of it runs on made-up data, with no warehouse (S5). The specs of the live panel are listed in section 7.12.
 
 | What | How |
 |---|---|
@@ -580,6 +589,8 @@ A short try of about 4 minutes, with small hours and small batches. One hour is 
 
 A second run of the same command finds the hours in the store and pulls nothing. To pull again, give every try a data root of its own with `-Preplay.dataRoot=<a folder outside the repository>`, or delete the packs with `replayClean`.
 
+Every one of these sessions prints a `live panel` line. It says how to see the session on one screen: start the same command as `./gradlew -q --console=plain ...` (section 7.12).
+
 | To see | Add |
 |---|---|
 | A line every 10 seconds | `-Preplay.progressSeconds=10` |
@@ -588,12 +599,13 @@ A second run of the same command finds the hours in the store and pulls nothing.
 | Every hour slow, as in office hours | `-Preplay.mock.sourceModel.drift=3` |
 | The replay lines from the start | Run the first command a second time: the store is warm then |
 | What a worker reports | `cat ~/replay-data/sessions/<session>/units/<hour>/sync-progress.json` while it runs |
+| The whole session on one screen | Start the command as `./gradlew -q --console=plain ...` (section 7.12) |
 
 ## 7.10 Left out, and open questions
 
 Left out on purpose:
 
-- **No bar that is redrawn in place, and no colours.** Whole lines only (D17). The bars are drawn with plain characters, on lines that are printed again at every interval.
+- **No bar that is redrawn in place on the console of a session, and no colours.** Whole lines only (D17). The bars are drawn with plain characters, on lines that are printed again at every interval. The view that is drawn in place is the live panel, which a session shows only when it is started with two Gradle flags (D20, section 7.12).
 - **No verdict shares in the heartbeat.** They stay on the `hour ... done` line.
 - **No exact total per hour from the worker.** A pull uses the pre-check's count of its hour. The worker could report the size of its own run id list, but that needs a new method on `RowSink`, which the organisation's source uses. The two counts come from the same query, so it is not worth a change of that interface.
 - **No time estimate before the pull starts.** The journey shows "about 6 h at 4 queries" in the plan line. It needs the speed of earlier pulls. The manifests hold it (`runs` and `syncMs`), so it is a small step after this one.
@@ -632,3 +644,408 @@ The first version of this design was written before the code. These points were 
 | The totals of the replay | Not said | The scheduler reads the list of wanted runs (`runsOf`) to know the runs to replay of every hour. Without the list it uses the manifest of the pack, and for an hour that is not pulled yet the pre-check's count | A session that replays only the runs that were wrong must not show the whole hour as its total |
 | The hours in flight | All on one line: `2026112714 80% · 2026112715 67%` | A line for every hour, with a bar of 20 places | Decided in review after the first test of the code: a column of bars is easier to scan than a row of numbers. The price is more lines: up to 5 every 30 seconds for a pull with 4 queries, where the first design had 2 |
 | The end-to-end specs | Both commands hold an hour, stalled limit 1 s | `ReplaySyncCommandSpec` holds an hour, with a limit of 2 s. `ReplayCommandSpec` checks the lines without a held hour | Two reads have to see the silence, and one held hour of 5 seconds in the build is enough |
+
+## 7.12 The live panel
+
+This section is the design of a second view of the same progress: one screen that is drawn again in place, on the terminal of the session itself. It is built. The decision is [D20](3-decisions.md#d20-how-a-live-panel-reaches-the-screen). The end of this section says where the code differs from the first versions of this design.
+
+The lines of section 7.6 are a log: they scroll, and the newest state is at the bottom, between older lines. The panel is the other view. It shows the whole session at one place on the screen, and it changes there.
+
+The design in short:
+
+- **The session draws the panel itself.** A session that is started with `./gradlew -q --console=plain` draws the panel on its own terminal every second, in place. There is nothing else to start.
+- **The lines go to a file.** Every line of section 7.6 is written to `console.log` in the session folder. While the panel has the terminal, the lines are only there.
+- **Without the two flags nothing changes.** The session prints its lines as before, and one new line says how to get the panel.
+- **The constraints hold.** The panel holds counts only (S2), it is made from numbers the scheduler has anyway (N2), and every new part is Scala (C1).
+
+### What it shows
+
+Every screen of this section is real: it is what a session wrote to its terminal, on the stand-in warehouse. The sessions have the options of the runs in section 7.6, and `-q --console=plain`. They were run again for this section, so their times and their session ids are other ones. Only the paths are shortened.
+
+`replay` over 8 hours, just after hour 2026112716 is reported as stalled. The panel is 110 columns wide:
+
+```text
+session 20261203-144316-9939 · 2026112712 to 2026112720 (8 hours)                            14:51:53 · 8m 35s
+--------------------------------------------------------------------------------------------------------------
+pulling     [############........]  64%   about 4 min left (1 hour stalled) · 165 runs/s · 36 MB/s
+            4 of 8 hours · 101,089 of 155,622 runs (64%) · 23.4 GB of rows
+in flight   2026112716 [#########...........]  48%   10,000 of 20,651 runs   STALLED 2m 00s
+            2026112717 [###########.........]  58%   14,000 of 23,821 runs
+            2026112718 [########............]  44%   12,000 of 27,166 runs
+            2026112719 [######..............]  34%   10,000 of 28,895 runs
+
+replaying   [#######.............]  35%   waiting for the pull
+            4 of 8 hours · 55,089 of 155,622 runs (35%)
+
+changes     14:51:53  hour 2026112716 pull STALLED · no new data for 2m 00s at 10,000 of 20,651 runs · the wor
+            14:50:34  hour 2026112715 done (4/8) · 55,089 runs · match 96.08% · expected difference 1.54% · mi
+            14:49:26  hour 2026112714 done (3/8) · 37,413 runs · match 96.13% · expected difference 1.57% · mi
+
+hours       00     06     12     18
+20261127                  ####!p pp
+            # replayed   r replaying   = in the store   p pulling   . waiting   ! stalled   x failed
+```
+
+| Part | What is there |
+|---|---|
+| The first line | The session, its window, the time of this screen, and how long the session has pulled and replayed. The time of the pre-checks is not in it |
+| `pulling`, `replaying` | Two lines for each stage. The first has a bar and the share of its runs, the time left and the speeds. The second has the counts: hours, runs and bytes. A stage that has ended shows `done` in place of the time left |
+| `waiting for the pull` | On the `replaying` line, in place of the time left: every hour that is still to replay is not pulled yet. On this screen the four hours that are left are all in flight in the pull |
+| `in flight` | A line for every hour whose worker runs right now, under its stage: the bar and the share of section 7.6, and the runs of the hour. Words at the end give the phase (`starting`, `finishing`) and the state (`quiet`, `slow`, `STALLED`) of the hour |
+| `changes` | The last 3 lines that the console would have printed at once: an hour is pulled, done, failed or stalled, or it moves again. The newest is on top, with its time. A long line is cut at the width of the panel, and the whole line is in `console.log`. A failed hour has a shorter line here, so that its reason is not cut off |
+| `hours` | The window as a map: a row for each day and a place for each hour, in four groups of 6 hours. A place outside the window is empty |
+
+The same session 4 minutes later. The stalled hour moved again and is pulled. The last pull is in flight, next to two replays:
+
+```text
+session 20261203-144316-9939 · 2026112712 to 2026112720 (8 hours)                           14:55:53 · 12m 35s
+--------------------------------------------------------------------------------------------------------------
+pulling     [###################.]  96%   about 1 min left · 191 runs/s · 33 MB/s
+            7 of 8 hours · 150,727 of 155,622 runs (96%) · 34.5 GB of rows
+in flight   2026112719 [################....]  83%   24,000 of 28,895 runs
+
+replaying   [#########...........]  46%   about 8 min left · 184 runs/s
+            4 of 8 hours · 72,077 of 155,622 runs (46%)
+in flight   2026112716 [#...................]   9%   1,913 of 20,651 runs
+            2026112717 [############........]  63%   15,075 of 23,821 runs
+
+changes     14:55:48  hour 2026112718 pulled (7/8) · 27,166 runs · 6.17 GB of rows into 1.13 GB (5.5x) · 7m 52
+            14:55:41  hour 2026112716 pulled (6/8) · 20,651 runs · 4.71 GB of rows into 0.86 GB (5.5x) · 8m 58
+            14:54:21  hour 2026112717 pulled (5/8) · 23,821 runs · 5.49 GB of rows into 1.00 GB (5.5x) · 7m 03
+
+hours       00     06     12     18
+20261127                  ####rr =p
+            # replayed   r replaying   = in the store   p pulling   . waiting   ! stalled   x failed
+```
+
+On this screen the replay reads `about 8 min left`, and a little over 4 minutes were left. Its speed is measured anew since it worked again, 90 seconds before, and one of its two workers has just started. "What moves, and when" below has more on this.
+
+- **Both stages are on the screen at once.** The lines show the stage the session waits for (D17), to keep the number of lines small. A screen that is drawn in place has room for both.
+- **A stage that has nothing to do is left out.** `replaySync` has no `replaying` block. A `replay` on a warm store has no `pulling` block.
+- **The map shows 14 days at most.** A longer window shows 14 days from the first day that is not finished, and the line above the map says which days these are.
+- **The most important part is on top.** A terminal with too few lines shows the top of the panel. The map is last, because it is the part that grows with the window.
+- **Plain characters only,** as in the lines of section 7.6. There are no colours.
+
+`replaySync`, in the short pull of section 7.9, at the moment its held hour is reported as stalled. The map of a session that only pulls has fewer marks, and `#` means that the hour is in the store:
+
+```text
+session sync-20261203-143056-dd9b · 2026112712 to 2026112718 (6 hours)                       14:34:01 · 3m 05s
+--------------------------------------------------------------------------------------------------------------
+pulling     [###############.....]  79%   about 1 min left (1 hour stalled) · 53 runs/s · 3 MB/s
+            3 of 6 hours · 11,237 of 14,223 runs (79%) · 1.0 GB of rows
+in flight   2026112714 [#########...........]  46%   1,000 of 2,133 runs   STALLED 2m 00s
+            2026112716 [################....]  84%   2,500 of 2,950 runs
+            2026112717 [###########.........]  58%   2,000 of 3,403 runs
+
+changes     14:34:01  hour 2026112714 pull STALLED · no new data for 2m 00s at 1,000 of 2,133 runs · the worke
+            14:33:05  hour 2026112715 pulled (3/6) · 2,525 runs · 0.21 GB of rows into 0.05 GB (4.5x) · 2m 07s
+            14:32:23  hour 2026112713 pulled (2/6) · 1,747 runs · 0.15 GB of rows into 0.03 GB (4.6x) · 1m 25s
+
+hours       00     06     12     18
+20261127                  ##!#pp
+            # in the store   p pulling   . waiting   ! stalled   x failed
+```
+
+### From the command to the prompt
+
+This is everything that the terminal shows, from the start of a session to its end.
+
+**1. The first lines are printed as lines.** They come before the session has work to show:
+
+```text
+14:43:16 INFO    replay      session 20261203-144316-9939 · agent sample · 2026112712 to 2026112720 (8 hours)
+14:43:18 INFO    pre-checks  zone UTC · data root /tmp/replay-data · wiring and rules OK
+14:43:18 INFO    store       0 hours already local · 8 hours to pull (155,622 runs, about 8.0 GB) · 51 GB free · 4 queries · 2 replay workers
+```
+
+**2. The session empties the terminal and draws the panel.** From here on it draws the same screen again every second. Nothing scrolls, and no line is printed.
+
+**3. The last screen stays, and the last lines come under it.** The last screen has one more line, `ended`. Then the terminal gets lines again. The first says where the lines of the session are, and the others are the result lines of the command. This is the end of the `replay` session above:
+
+```text
+session 20261203-144316-9939 · 2026112712 to 2026112720 (8 hours)                           15:00:06 · 16m 47s
+--------------------------------------------------------------------------------------------------------------
+pulling     [####################] 100%   done
+            8 of 8 hours · 155,622 of 155,622 runs (100%) · 35.5 GB of rows
+
+replaying   [####################] 100%   done
+            8 of 8 hours · 155,622 of 155,622 runs (100%)
+
+changes     15:00:06  hour 2026112719 done (8/8) · 155,622 runs · match 95.96% · expected difference 1.59% · m
+            14:58:58  hour 2026112718 done (7/8) · 126,727 runs · match 95.99% · expected difference 1.56% · m
+            14:57:29  hour 2026112716 done (6/8) · 99,561 runs · match 96.01% · expected difference 1.56% · mi
+
+hours       00     06     12     18
+20261127                  ###### ##
+            # replayed   r replaying   = in the store   p pulling   . waiting   ! stalled   x failed
+
+ended       15:00:06 · the session ran for 16m 47s
+15:00:06 INFO    lines       the lines of this session are in /tmp/replay-data/sessions/20261203-144316-9939/console.log
+15:00:06 INFO    result      155,622 recorded runs · Match 149,334 (95.96%) · Expected difference 2,482 (1.59%) · Mismatch 2,637 (1.69%) · Couldn't replay 1,169 (0.75%)
+15:00:06 INFO    groups      9 reasons for runs that are not a Match
+15:00:06 INFO    coverage    no verdict (the window is 0 full days, at least 3 are needed) · 75 of 78 lines reached · 3 gaps
+15:00:06 INFO    peak        Process memory of all JVMs 2,456 MB · Heap of the scheduler 33 MB · Largest heap of a worker 282 MB · Disk under the data root 6,638 MB
+15:00:06 INFO    time        1010.2 s wall · sync 2936.3 s · replay 886.3 s (summed over workers)
+15:00:06 INFO    report      sample-agent/build/reports/replay/20261203-144316-9939/report.html
+```
+
+- **A terminal of 110 columns and 30 lines shows all of it.** The tallest screen of this session has 21 lines. The last screen has 17, and the lines under it take 11 more on a terminal of 110 columns, because the long ones are folded there. They are shown unfolded here. On a terminal with fewer lines, the last lines push the top of the last screen out of view.
+- **What was on the terminal before** is gone from view when the panel starts. Whether it is still in the history of the terminal depends on the terminal program.
+
+### How it works
+
+```
+ scheduler JVM                                                      the terminal of the session
+ +--------------------------------------+
+ | ProgressReporter   timer, 1 s        |
+ |   ProgressReader   read files        |
+ |   ProgressView     counts            |    the error stream,
+ |   ProgressPanel    draw as text      | ---through Gradle------>  the panel, drawn in place
+ |   PanelFrame       add the places    |
+ |   PanelTerminal    write             |
+ |                                      |                           data root
+ | every line of the command            |
+ |   SessionLog       write             | ----------------------->  sessions/<session>/console.log
+ +--------------------------------------+
+```
+
+- **The scheduler draws.** The numbers, the speeds and the state of every hour live in the scheduler JVM. So the screen is made there, from the view that the lines are made from. The panel and the lines cannot differ.
+- **A frame draws every line at its own place.** For every line the frame sets the cursor to the start of that line of the terminal, writes the text and clears the rest of the line. After the last line it clears what is below, and the cursor waits there. A frame has no line end, so nothing scrolls. It changes no mode of the terminal, so a session that is stopped leaves nothing to restore.
+- **The frames and the lines share one stream.** The lines of the tool go to the error stream, and the frames go there too. So the first lines, the screens and the last lines reach the terminal in the order in which they were written. On two streams nothing keeps that order: the result lines could arrive before the last screen, and that screen would then clear them.
+- **While the panel has the terminal, the console is silent.** The scheduler sets the console handler of the JVM to print nothing, and sets it back after the last screen. The lines are still made, and `SessionLog` writes each of them to the file.
+- **The session knows the two flags from the Gradle task.** A command cannot see how Gradle was started, and it cannot see its terminal. So every replay task passes the console and the log level of Gradle on as two options, and a session draws the panel only when they are `plain` and `quiet`.
+- **The first screen is drawn when the session starts,** before its first worker. The last one is drawn when the last hour has ended.
+- **One more timer task, no new thread.** The reporter of section 7.5 gets a second task on its timer. It uses the reads, the counts and the lock that the progress lines use.
+- **A screen that cannot be drawn never stops the session (R12).** The session then runs on without a new screen, and the terminal gets its lines back at the end.
+- **A session without work has no panel.** When nothing is to pull and nothing to replay, the session ends at once and draws nothing. A dry run draws nothing either.
+
+### What moves, and when
+
+| On the panel | How often it changes |
+|---|---|
+| The time and the elapsed time | Every second |
+| The bytes, the phase of an hour (`starting`, `finishing`), the map | Every second, when a worker has written its progress file. A worker writes it every 2 seconds |
+| The runs, the shares and the bars | When a batch was written. A batch of 2,000 runs takes 17 to 35 seconds in the source model, so a bar of the pull moves in steps, as in the lines. The replay counts run by run |
+| The speeds, the time left, and the words `quiet`, `slow` and `STALLED` | Every 30 seconds, with the progress lines. These need a longer look back, and the panel and the lines agree on them |
+| The word `quiet` or `STALLED` of an hour that counts runs again | Gone with the next screen |
+| `changes` | With the next screen after the line was written |
+
+- **A bar of the pull does not move inside a batch.** The worker counts a run when its batch is in the pack (section 7.5). What moves all the time is the bytes.
+- **An hour that moves again loses its word at once.** `quiet` and `STALLED` say that the hour counts nothing new. When its runs rise, the next screen shows the new count without the word. The line `moves again` still comes with the next read, up to 30 seconds later. Found in the first sessions with the panel on their own terminal: with a screen every second, a held hour that pulled again read `STALLED 2m 30s` for 23 seconds, next to a count that rose twice.
+- **The word itself comes with a read.** An hour is called `quiet` or `STALLED` up to 30 seconds after it fell silent, as in the lines.
+- **The time left of the replay is rough while hours are still pulled.** The replay rests when it has replayed every pulled hour. When it works again, its speed is measured anew (section 7.5): for up to a minute the line reads `time left not known`, and the first numbers after that are too long, until both replay workers are busy. Once no hour is left to pull, it is the number of the `replaying` line.
+
+### The two flags, and a session without them
+
+```bash
+./gradlew -q --console=plain :<agent-module>:replay -Preplay.agent=<agent> -Preplay.days=14
+```
+
+- **Why `-q --console=plain`.** A screen that is drawn in place has no line ends. Gradle passes such output on at once only in its quiet mode with the plain console. Without `-q` it holds the output back until a line ends, and with its own console it draws its status over the panel. Both were tried with a `JavaExec` task.
+- **Without the two flags the session prints its lines,** exactly as in section 7.6. One line says how to get the panel. It comes after the `store` line of a `replay`, and after the `sync` line of a `replaySync`. These are the first lines of a `replaySync` over 2 small hours:
+
+```text
+14:35:48 INFO    sync        agent sample · 2026112712 to 2026112714 · 0 hours already local · 2 hours to pull (3,212 runs, about 0.2 GB) · 4 queries · batch 500
+14:35:48 INFO    live panel  start with ./gradlew -q --console=plain to see this session on one screen
+14:35:54 INFO    pulling     0 of 2 hours · 0 of 3,212 runs (0%) · 0.0 GB of rows · 0 MB/s · time left not known
+14:35:54 INFO    in flight   2026112712 [....................]   0%
+14:35:54 INFO    in flight   2026112713 [....................]   0%
+```
+
+- **A CI log and an IDE run window are not terminals.** Start the session there without the two flags.
+- **The session cannot tell a terminal from a file.** A session that is started with the two flags and whose output goes to a file or through a pipe writes its screens there, with their control characters. `-Preplay.progress.panelIntervalMs=0` turns the panel off for such a session. It then prints its lines, and no line about the panel.
+- **A command that no Gradle task started draws no panel.** It has nothing that tells it how its output reaches a terminal.
+
+### The file of the lines
+
+Every session writes its lines to `sessions/<session>/console.log` under the data root, with the panel and without it.
+
+- **It has every line of the command,** from the first, which is printed before the session has a folder, to the last result line. A line reads there as on the console: the time, the level, the text.
+- **While the panel has the terminal, the lines are only there.** The session writes the progress lines every 30 seconds and the lines for changes at once, as it would print them. To follow them while the panel is up: `tail -f <data root>/sessions/<session>/console.log` in another terminal. Nothing needs it.
+- **The path is printed** under the last screen, in the line `lines`. A `replaySync` writes its file to `sessions/sync-<id>/`.
+- **A session that is resumed goes on in its file.**
+- **No file** for a dry run, and for a `replaySync` that finds every hour in the store. They leave no session folder.
+- **The line of an error that ends the command is not in the file.** It is printed when the command has ended, after the file is closed, so it is on the terminal only.
+- **Counts only (S2).** The file gets what the console would get, and nothing else.
+
+### A session that is stopped
+
+Ctrl-C stops a session with the panel as it stops one without it. This is the terminal after Ctrl-C, 40 seconds into a `replay` over 6 small hours:
+
+```text
+session 20261203-143814-210e · 2026112712 to 2026112718 (6 hours)                              14:38:51 · 35 s
+--------------------------------------------------------------------------------------------------------------
+pulling     [##..................]  14%   about 3 min left · 65 runs/s · 7 MB/s
+            0 of 6 hours · 2,000 of 14,223 runs (14%) · 0.2 GB of rows
+in flight   2026112712 [######..............]  34%   500 of 1,465 runs
+            2026112713 [#####...............]  28%   500 of 1,747 runs
+            2026112714 [####................]  23%   500 of 2,133 runs
+            2026112715 [###.................]  19%   500 of 2,525 runs
+
+replaying   [....................]   0%   waiting for the pull
+            0 of 6 hours · 0 of 14,223 runs (0%)
+
+changes     none yet
+
+hours       00     06     12     18
+20261127                  pppp..
+            # replayed   r replaying   = in the store   p pulling   . waiting   ! stalled   x failed
+^C
+$
+```
+
+- **The screen that was drawn last stays,** and the prompt comes under it. A frame leaves the cursor under the last line of the panel, so nothing is written over the screen.
+- **There is no last screen and no line after it.** Gradle leaves the terminal when Ctrl-C is pressed, so a session that is stopped prints nothing more. This is the same without the panel.
+- **Nothing is left to restore.** The panel changed no mode of the terminal.
+- **`console.log` has the lines up to that moment.** The session id is in the first line of the screen, and `-Preplay.resume=<session>` goes on with the session.
+- **Every worker is stopped, and none starts after the stop.** This was not so before the panel was tried with Ctrl-C. A `replaySync` that was stopped while 2 hours waited left the workers of these 2 hours behind. They pulled their hours to the end, for 1 minute and 42 seconds, and a start of the same command in that time was refused by the stand-in warehouse: it counted 6 queries, and its cap is 4. This is fixed with the panel ([4-code-design.md, section 4.11](4-code-design.md#411-defects-that-the-specs-found)). After the fix, two `replaySync` sessions and a `replay` were stopped one after the other, each while hours waited: a second later no worker ran, the staging folder of the session was gone, and the next session started at once and found the pulled hours in the store.
+
+### An hour that fails
+
+A `replay` over 4 small hours. Two of them cannot be put into the store: a file lies where the folder of their day should be. This is the screen just after the second of them failed:
+
+```text
+session 20261203-150014-e29d · 2026112722 to 2026112802 (4 hours)                            15:03:50 · 3m 35s
+--------------------------------------------------------------------------------------------------------------
+pulling     [#########...........]  47%   about 1 min left · 11 runs/s · 0 MB/s
+            0 of 4 hours · 2 failed · 9,000 of 18,852 runs (47%) · 0.8 GB of rows
+in flight   2026112722 [##################..]  91%   4,500 of 4,927 runs
+            2026112723 [##################..]  94%   4,500 of 4,762 runs
+
+replaying   [....................]   0%   waiting for the pull
+            0 of 4 hours · 2 failed · 0 of 18,852 runs (0%)
+
+changes     15:03:50  hour 2026112800 FAILED: the sync worker exited with code 12, see /tmp/replay-data/sessio
+            15:03:34  hour 2026112801 FAILED: the sync worker exited with code 12, see /tmp/replay-data/sessio
+
+hours       00     06     12     18
+20261127                             pp
+20261128    xx
+            # replayed   r replaying   = in the store   p pulling   . waiting   ! stalled   x failed
+```
+
+- **A failed hour is an `x` in the map,** and the lines of both stages count it.
+- **`changes` names the hour and the reason.** The reason ends with the path of the log of the worker, and the panel cuts that path off. The line that the console would print for the hour has its counts first and the reason at its end, where the panel would cut all of it off. That whole line is in `console.log`.
+- **The session goes on (R12).** It pulls and replays the other hours, and the last screen shows both stages as `done` with the hours that failed. The result lines under it are those of a session without the panel.
+
+### Settings
+
+| Setting | Option | Default | Meaning |
+|---|---|---|---|
+| `replay.progress.panelIntervalMs` | none | 1000 | With `-q --console=plain`, the session draws the panel this often. 0 turns the panel off: the session prints its lines, and no line about the panel |
+
+Refused at start-up: a value below 0.
+
+### How the constraints are kept
+
+| Constraint | How |
+|---|---|
+| Whole lines (Gradle `JavaExec`) | The lines stay the default: without the two flags every update is a whole line, and it reads the same in a terminal, under Gradle and in a file. The session draws in place only when the Gradle task says that Gradle passes such output on |
+| Counts only (S2) | The panel is built from the view of section 7.5 and from lines of section 7.6. It holds counts, sizes, times, speeds, hour keys, the session id and fixed words. `console.log` holds the lines of the console and nothing else |
+| No new query (N2) | The panel reads the progress files of the workers, and nothing else |
+| Data stays local (S1) | `console.log` is in the session folder, under the data root |
+| Isolation (R12) | A screen that cannot be drawn is skipped. A file of the lines that cannot be written is skipped too: the session runs on without it. Its lines are then on the console only, and under the panel they are lost |
+| Cleanup (R15) | The file is deleted with its session |
+| Language (C1) | Every part is a Scala class with a spec. The Gradle script only passes on how Gradle was started |
+| Speed (N1) | Every second: one small file is read for every worker that runs, and about 2 KB are written to the terminal |
+
+### Classes
+
+New:
+
+| Class | Package | Its one job |
+|---|---|---|
+| `ProgressPanel` | `replay.progress` | Pure: from the state of a session to the lines of the screen. Its file also holds the data it takes: `PanelState`, `PanelStage`, `PanelChange` |
+| `PanelFrame` | `replay.progress` | Pure: from the lines of a screen to the characters that draw them in place |
+| `PanelTerminal` | `replay.progress` | Writes a frame to the error stream, as it is |
+| `SessionLog` | `replay.logging` | Keeps the lines of a command until its session has a folder, writes them and every later line to `console.log`, and takes the lines away from the console while the panel has the terminal |
+
+Changed:
+
+| Class | Change |
+|---|---|
+| `ProgressView` | A second, small step (`refresh`): the counts of a new read, with the speeds and the states of the last full read. An hour that counts runs again is no longer `quiet` or `STALLED` there. An hour in flight carries its runs. The speed of a stage is measured anew after a rest (section 7.5) |
+| `ProgressLines` | The bar, the share, the time left, the counts and the speeds can be used one by one. Two new lines: `live panel` and `lines`. The lines of section 7.6 keep their text |
+| `ProgressReporter` | The second timer task. It keeps the last views, the last 3 changes and the start of the session. With the two flags it takes the terminal, draws the first screen at the start and the last one at the end, and gives the terminal back. Without them it prints the `live panel` line. A line can have a shorter form for the panel |
+| `Scheduler`, `ReplaySyncCommand` | Tell the reporter the whole window, also the hours that are in the store already. The map needs them. The scheduler gives the line of a failed hour its shorter form |
+| `ReplayCommand`, `ReplaySyncCommand` | Start the file of the lines, give it the session, and close it. A session stores only the options that the engineer gave, without the two values of the Gradle tasks |
+| `DataLayout` | The path of `console.log` |
+| `ReplaySettings`, `reference.conf` | The setting |
+| `ReplayOptions` | The two values that the Gradle tasks pass on: the console and the log level. From them: whether a screen can be drawn in place |
+| `ReplayLogger` | The format of a line has a name, so that the file uses the format of the console |
+| `ReplayModule` | Binds the clock, in the production zone. The reporter takes the time from it, so its spec can set it |
+| `gradle/replay-tasks.gradle.kts` | Passes the two values on to every command |
+
+Not changed: the workers and their progress files, the interface to the warehouse, and every line of section 7.6.
+
+### How it is tested, and how to try it
+
+| What | How |
+|---|---|
+| The screen | `ProgressPanelSpec` compares whole screens: both commands, a stage that has ended, a replay that waits for the pull, a stalled hour, a failed hour, a long window, a session that has ended |
+| The characters | `PanelFrameSpec` compares the whole output for a screen. `PanelTerminalSpec`: a frame reaches the error stream as it is, and at once |
+| The file of the lines | `SessionLogSpec` writes in a temporary folder: the lines from before the session had a folder, the format of a line, a session that is resumed, the console that is silent under the panel and gets its level back, a file that cannot be written |
+| The numbers | `ProgressViewSpec`, for the step `refresh` between two reads, for an hour that counts runs again between them, and for the speed of a stage that works again after a rest |
+| The reporter | `ProgressReporterSpec` gives the times by hand. With the two flags: the lines leave the terminal, it is emptied, the first screen is drawn, the counts move between two full reads, the last screen is drawn, the terminal is given back and the `lines` line is printed. Without them: the `live panel` line and no screen. No panel when it is turned off or when the session has no work |
+| The order on one stream | `MainsSpec` starts `ReplaySyncMain` in a JVM of its own, as a quiet Gradle with the plain console would, and reads what it wrote: the first line, then the screens with no line end between them, then the `lines` line and the result line |
+| End to end | `ReplaySyncCommandSpec` pulls two hours with real worker JVMs and the panel on the terminal: the terminal is emptied once, every screen is drawn in place, a screen says `STALLED`, the last one says `ended`, and `console.log` has every line. `ReplayCommandSpec` runs a session without the flags: it prints the `live panel` line, and `console.log` has its lines from the first to the last |
+
+Tried by hand, with the sample agent on the stand-in warehouse. Every session ran on a pseudo terminal that recorded each character with its time. The screens of this section were put together again from these records, as a terminal of 110 columns and 30 lines shows them:
+
+| Session | What was seen |
+|---|---|
+| `replay` over 8 hours at real size, one hour held for 200 seconds | The screens of this section. 1,013 screens in 16 minutes and 52 seconds, one a second, between the first lines and the result lines. `console.log` has the 173 lines that the session would have printed |
+| `replay` over 6 small hours, one of them held | Both stages in 4 minutes, and a `console.log` from the first line to the `report` line |
+| `replaySync` over the same hours | The pull alone, the held hour as `STALLED`, and the `synced` line under the last screen |
+| `replay` again, on the store of the session before | The replay alone, 49 seconds |
+| `replaySync` without the two flags | The lines, with the `live panel` line. Gradle draws its own status under them, as before |
+| `replaySync` with the two flags and `panelIntervalMs=0` | The lines, and no `live panel` line |
+| `replay`, stopped with Ctrl-C after 40 seconds | "A session that is stopped" above |
+| Two `replaySync` sessions and a `replay`, each stopped with Ctrl-C while hours waited, and each started right after the one before | No worker runs a second after the stop, the staging folder is gone, and the next session finds the pulled hours in the store |
+| `replay` with two hours that cannot be put into the store | "An hour that fails" above |
+
+Not tried: a terminal program with a person in front of it, a terminal narrower than 110 columns, Windows, and the real warehouse.
+
+To try it, start the short pull of section 7.9 with the two flags, in a terminal that is at least 110 columns wide and 30 lines high:
+
+```bash
+./gradlew -q --console=plain :sample-agent:replaySync -Preplay.agent=sample -Preplay.from=2026112712 -Preplay.to=2026112718 -Preplay.mock.runsPerHour=3000 -Preplay.mock.payloadKb=20 -Preplay.batchSize=500 -Preplay.mock.sourceModel.timeScale=1 -Preplay.mock.sourceModel.stallHour=2026112714 -Preplay.mock.sourceModel.stallAfterRuns=1000 -Preplay.mock.sourceModel.stallSeconds=170 -Preplay.dataRoot=/tmp/replay-panel-try
+```
+
+The same command with `replay` in place of `replaySync`, and with a new folder for `-Preplay.dataRoot`, shows both stages. Without `-q --console=plain` both print their lines.
+
+### Where the code differs from the first versions of this section
+
+**The panel was first built as a second command.** In the first build the session wrote its screen to a file, `panel.txt`, every 2 seconds, and a command `replayWatch` showed that file in a second terminal. It was taken out in review, before it was merged: a second command in a second terminal is more than an engineer should have to start to see a session. The screen and its numbers are the same. What changed:
+
+| Point | The first build | Now | Why |
+|---|---|---|---|
+| Where the panel is drawn | In a second terminal, by `replayWatch` | On the terminal of the session, by the session | One command in one terminal |
+| The lines while the panel is up | On the terminal of the session | In `console.log` | A terminal cannot scroll lines and hold a screen in place at once |
+| The file `panel.txt` | Written every 2 seconds | Gone | Nothing reads it |
+| How often a screen is drawn | Every 2 seconds, and the viewer read every second | Every second | The clock of the panel goes by the second |
+| The stream of the frames | The output stream of the viewer | The error stream, with the lines | The order of lines and screens |
+| A command that no Gradle task started | The viewer drew | No panel | A session cannot know its terminal, and a spec or a script that starts it must get lines |
+| The word of an hour that counts runs again | `quiet` or `STALLED` until the next read, up to 30 seconds | Gone with the next screen | Found in the first sessions with a screen every second: a held hour read `STALLED 2m 30s` for 23 seconds, next to a count that rose twice |
+| A failed hour of a `replay` in `changes` | The line of the console, cut at the width of the panel | A shorter line that begins with the hour and the reason | Found in a session with two failed hours: the reason stands at the end of the line of the console, and it was cut off |
+
+These points were decided while the screen itself was built, and they still hold:
+
+| Point | First version | As built | Why |
+|---|---|---|---|
+| A replay that waits for the pull | The time left and the speed, like every stage | `waiting for the pull` in their place, while every hour that is still to replay is not pulled yet | Found in the first run at real size. The replay had no hour to work on for 3 minutes, its speed of the last 2 minutes fell to 19 runs/s, and the panel read `about 1 h 28 min left`. The lines never showed this number, because they have the replay totals only when no pull is left |
+| The speed of a stage after a rest | The speed of the last 2 minutes, whatever happened in them | Measured anew from the moment the stage works again (section 7.5). The `replaying` line gains from it too | Found in the second run at real size. The replay worked again after it had waited for 3 minutes, the wait was in its 2 minutes, and the panel read `about 4 h 04 min left` when 8 minutes were left |
+| The share of an hour that starts or finishes | The word in place of the number, as in the lines | Always a number. The word stands at the end of the line | The columns of the panel stand still |
+| The runs of the hours in flight | As long as their text | As wide as the longest of them | The words after them stand in a column |
+| The first screen | With the first tick | At once when the session starts | The terminal is never empty |
+| A session without work | Not said | No panel, and no line about it | It ends at once |
+| What a session stores of its options | All of them | Without the two values of the Gradle tasks | They say how one command was started. A session that is resumed must not hand them on |
+| The time | The system time | A clock that the module binds | The spec of the reporter sets the time by hand |
+
+### Left out
+
+- **No bar that moves inside a batch.** It needs the worker to count rows against a total that nobody knows (section 7.3).
+- **No colours and no keys.** The panel only shows. It cannot scroll, sort, or stop an hour.
+- **The pre-check is not on the panel.** The panel starts with the session, after the count. The `counting runs` line is printed before it.
+- **The size of the terminal is not read.** Under Gradle the session has no terminal of its own to ask. The panel has a fixed width of 110 columns, and a line is cut there. A narrower terminal was not tried, and Windows was not tried.
+- **No panel and lines at once on one terminal.** The lines are in the file.

@@ -2,9 +2,11 @@ package replay.session
 
 import com.google.inject.Inject
 import com.google.inject.Singleton
+import java.time.Clock
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import replay.config.ReplayOptions
 import replay.config.ReplaySettings
 import replay.logging.Logging
 import replay.model.HourId
@@ -12,7 +14,14 @@ import replay.progress.HourDone
 import replay.progress.HourMovesAgain
 import replay.progress.HourReading
 import replay.progress.HourStalled
+import replay.logging.SessionLog
+import replay.progress.PanelChange
+import replay.progress.PanelFrame
+import replay.progress.PanelStage
+import replay.progress.PanelState
+import replay.progress.PanelTerminal
 import replay.progress.ProgressLines
+import replay.progress.ProgressPanel
 import replay.progress.ProgressReader
 import replay.progress.ProgressView
 import replay.progress.Stage
@@ -24,33 +33,55 @@ import scala.util.Try
 
 // R16, in the scheduler JVM: on a timer it reads what the workers report, and prints the progress of the session.
 // It is the one printer of progress lines and hour lines, so the lines of a heartbeat always stay together.
-// R12: it only reads, and a read that fails never stops the session.
+// The live panel: when Gradle passes a screen on, it draws the same progress as one screen on a second, shorter
+// timer, in place on the terminal of the session. The lines then go to the file of the session only, until the last
+// screen is drawn. See docs/7-live-progress.md, section 7.12.
+// R12: it only reads the workers, and a read or a screen that fails never stops the session.
 @Singleton
 class ProgressReporter @Inject() (
     replaySettings: ReplaySettings,
+    replayOptions: ReplayOptions,
+    clock: Clock,
     workerLauncher: WorkerLauncher,
     progressReader: ProgressReader,
     progressView: ProgressView,
-    progressLines: ProgressLines
+    progressLines: ProgressLines,
+    progressPanel: ProgressPanel,
+    panelFrame: PanelFrame,
+    panelTerminal: PanelTerminal,
+    sessionLog: SessionLog
 ) extends Logging {
 
   import ProgressReporter.Watched
 
   // The first lines come early, so that the engineer sees at once that the session moves.
   private val FirstReadMs = 5000L
+  private val panelIntervalMs = replaySettings.progress.panelIntervalMs
+  // The panel shows this many of the last lines that said that something changed.
+  private val MaxChanges = 3
 
   private var watched: Option[Watched] = None
   private var timer: Option[ScheduledExecutorService] = None
 
-  // toPull and toReplay hold the runs that are expected of every hour of the stage.
-  def start(session: String, toPull: Map[HourId, Long], toReplay: Map[HourId, Long]): Unit = synchronized {
+  // The window has every hour of the session, also those that need no work. toPull and toReplay hold the runs that
+  // are expected of every hour of the stage.
+  def start(
+      session: String,
+      window: Vector[HourId],
+      toPull: Map[HourId, Long],
+      toReplay: Map[HourId, Long]
+  ): Unit = synchronized {
     watched = Some(
       Watched(
         session = session,
+        window = window,
+        startedAtMs = clock.millis(),
         planned = Map(Stage.Pull -> toPull, Stage.Replay -> toReplay),
         done = Stage.all.map(stage => stage -> Vector.empty[HourDone]).toMap,
         failed = Stage.all.map(stage => stage -> Set.empty[HourId]).toMap,
-        histories = Stage.all.map(stage => stage -> StageHistory.empty).toMap
+        histories = Stage.all.map(stage => stage -> StageHistory.empty).toMap,
+        views = Map.empty,
+        changes = Vector.empty
       )
     )
     val readIntervalMs = replaySettings.progress.readIntervalSeconds * 1000L
@@ -61,21 +92,50 @@ class ProgressReporter @Inject() (
     }
     scheduled.scheduleAtFixedRate(
       () => {
-        Try(read(System.currentTimeMillis()))
+        Try(read(clock.millis()))
         ()
       },
       math.min(FirstReadMs, readIntervalMs),
       readIntervalMs,
       TimeUnit.MILLISECONDS
     )
+    if (onTerminal) {
+      // The lines before the panel are printed, and the terminal is cleared after them: both go to the same stream.
+      sessionLog.leaveTerminal()
+      Try(panelTerminal.write(panelFrame.clear))
+      // The first screen is there when the session starts, and not only after the first interval.
+      Try(draw(atMs = clock.millis(), ended = false))
+      scheduled.scheduleAtFixedRate(
+        () => {
+          Try(draw(atMs = clock.millis(), ended = false))
+          ()
+        },
+        panelIntervalMs,
+        panelIntervalMs,
+        TimeUnit.MILLISECONDS
+      )
+    } else if (hasPanel) log.info(progressLines.livePanel)
     timer = Some(scheduled)
   }
 
+  // The last screen says that the session has ended. It stays on the terminal, and the lines that the command
+  // prints after it come under it. The first of them says where the lines of the session are.
   def stop(): Unit = synchronized {
     timer.foreach(_.shutdown())
     timer = None
+    if (onTerminal) {
+      Try(draw(atMs = clock.millis(), ended = true))
+      sessionLog.backToTerminal()
+      watched.foreach(now => log.info(progressLines.sessionLog(sessionLog.file(now.session).toString)))
+    }
     watched = None
   }
+
+  // A session with nothing to pull and nothing to replay ends at once, and has nothing to show.
+  private def hasPanel: Boolean = panelIntervalMs > 0 && watched.exists(_.planned.values.exists(_.nonEmpty))
+
+  // The panel is drawn only when Gradle passes it on to the terminal. Without that the session prints its lines.
+  private def onTerminal: Boolean = hasPanel && replayOptions.drawsInPlace
 
   // The pack of this hour is in the store.
   def pulled(hour: HourId, manifest: PackManifest): Unit = synchronized {
@@ -87,7 +147,7 @@ class ProgressReporter @Inject() (
     )
     watched = watched.map(_.ended(stage = Stage.Pull, hour = done))
     watched.foreach { now =>
-      log.info(
+      line(
         progressLines.pulled(
           hour = hour,
           manifest = manifest,
@@ -114,8 +174,15 @@ class ProgressReporter @Inject() (
     watched = watched.map(_.failedAt(stage = Stage.Replay, hour = hour))
   }
 
-  // A line of the session that must not come between the lines of a heartbeat.
-  def line(text: String): Unit = synchronized(log.info(text))
+  // A line of the session that must not come between the lines of a heartbeat. It says that something changed, so
+  // the panel shows it too.
+  def line(text: String): Unit = line(text = text, onPanel = text)
+
+  // The panel cuts a line at its width. A line whose end must not be lost there has a shorter form for the panel.
+  def line(text: String, onPanel: String): Unit = synchronized {
+    log.info(text)
+    changed(text = onPanel, atMs = clock.millis())
+  }
 
   // One read of every progress file. The timer calls it. A change of an hour is always printed, and the totals of
   // the stage that the session waits for are printed when the progress lines are turned on.
@@ -128,11 +195,22 @@ class ProgressReporter @Inject() (
           reading = reading(now = now, stage = stage, running = running, atMs = atMs)
         )
       }
-      watched = Some(now.copy(histories = stepped.map { case (stage, (history, _)) => stage -> history }.toMap))
       val views = stepped.map { case (_, (_, view)) => view }
+      watched = Some(
+        now.copy(
+          histories = stepped.map { case (stage, (history, _)) => stage -> history }.toMap,
+          views = views.map(view => view.stage -> view).toMap
+        )
+      )
       views.flatMap(_.events).foreach {
-        case stalled: HourStalled => log.warn(progressLines.stalled(stalled))
-        case again: HourMovesAgain => log.info(progressLines.movesAgain(again))
+        case stalled: HourStalled =>
+          val text = progressLines.stalled(stalled)
+          log.warn(text)
+          changed(text = text, atMs = atMs)
+        case again: HourMovesAgain =>
+          val text = progressLines.movesAgain(again)
+          log.info(text)
+          changed(text = text, atMs = atMs)
       }
       if (replaySettings.progress.intervalSeconds > 0)
         views.find(view => now.left(view.stage) > 0).foreach(heartbeat)
@@ -143,6 +221,42 @@ class ProgressReporter @Inject() (
     log.info(progressLines.totals(view))
     progressLines.inFlight(view).foreach(line => log.info(line))
   }
+
+  // One screen of the panel, on the terminal. The timer calls it. The counts are those of now, and the speeds, the
+  // time left and the state of every hour are those of the last read.
+  private[session] def draw(atMs: Long, ended: Boolean): Unit = synchronized {
+    watched.filter(_ => onTerminal).foreach { now =>
+      val running = workerLauncher.runningWorkers.filter(_.session == now.session)
+      val stages = Stage.all.map { stage =>
+        stage -> PanelStage(
+          view = progressView.refresh(
+            last = now.views.get(stage),
+            reading = reading(now = now, stage = stage, running = running, atMs = atMs)
+          ),
+          planned = now.planned(stage).keySet,
+          done = now.done(stage).map(_.hour).toSet,
+          failed = now.failed(stage)
+        )
+      }.toMap
+      val screen = progressPanel.screen(
+        PanelState(
+          session = now.session,
+          window = now.window,
+          startedAtMs = now.startedAtMs,
+          atMs = atMs,
+          pull = stages(Stage.Pull),
+          replay = stages(Stage.Replay),
+          changes = now.changes,
+          ended = ended
+        )
+      )
+      panelTerminal.write(panelFrame.draw(screen))
+    }
+  }
+
+  private def changed(text: String, atMs: Long): Unit =
+    watched =
+      watched.map(now => now.copy(changes = (PanelChange(atMs = atMs, text = text) +: now.changes).take(MaxChanges)))
 
   private def reading(now: Watched, stage: Stage, running: Vector[RunningWorker], atMs: Long): StageReading = {
     val planned = now.planned(stage)
@@ -174,12 +288,17 @@ class ProgressReporter @Inject() (
 object ProgressReporter {
 
   // What the reporter knows about the session it watches.
+  // The views are those of the last read, and the changes are the newest first. Both are for the panel.
   private final case class Watched(
       session: String,
+      window: Vector[HourId],
+      startedAtMs: Long,
       planned: Map[Stage, Map[HourId, Long]],
       done: Map[Stage, Vector[HourDone]],
       failed: Map[Stage, Set[HourId]],
-      histories: Map[Stage, StageHistory]
+      histories: Map[Stage, StageHistory],
+      views: Map[Stage, StageView],
+      changes: Vector[PanelChange]
   ) {
     def ended(stage: Stage, hour: HourDone): Watched =
       copy(done = done.updated(stage, done(stage).filterNot(_.hour == hour.hour) :+ hour))

@@ -9,6 +9,7 @@ import replay.store.PackManifest
 
 // R16, the text: from the numbers to the lines on the console. See docs/7-live-progress.md, section 7.6.
 // S2: a line is built from counts, sizes, times, hour keys and the fixed words of this class, and from nothing else.
+// The one line with a path names the file of the session's own lines.
 // Every number is written for Locale.ROOT, so a line reads the same on a machine that is set to another language.
 @Singleton
 class ProgressLines @Inject() () {
@@ -21,31 +22,38 @@ class ProgressLines @Inject() () {
   // A bar is drawn with plain characters, so that it reads the same on a console that is not UTF-8.
   private val BarWidth = 20
 
-  def totals(view: StageView): String = {
+  def totals(view: StageView): String =
+    labelled(label = view.stage.label, parts = counts(view) ++ speeds(view) :+ timeLeft(view))
+
+  // How far the stage is: hours, runs, and for a pull the bytes.
+  def counts(view: StageView): Vector[String] = {
     val failed = Some("%,d failed".formatLocal(Locale.ROOT, view.hoursFailed)).filter(_ => view.hoursFailed > 0)
-    val speed = view.runsPerSecond.map(runs => "%,.0f runs/s".formatLocal(Locale.ROOT, runs))
-    val parts = view.stage match {
-      case Stage.Pull =>
-        Vector(
-          Some("%,d of %,d hours".formatLocal(Locale.ROOT, view.hoursDone, view.hoursTotal)),
-          failed,
-          Some(runs(view)),
-          Some("%,.1f GB of rows".formatLocal(Locale.ROOT, view.bytes / BytesPerGb)),
-          speed,
-          Some("%,.0f MB/s".formatLocal(Locale.ROOT, view.bytesPerSecond / BytesPerMb)),
-          Some(timeLeft(view))
-        )
-      case Stage.Replay =>
-        Vector(
-          Some("%,d of %,d hours".formatLocal(Locale.ROOT, view.hoursDone, view.hoursTotal)),
-          failed,
-          Some(runs(view)),
-          speed,
-          Some(timeLeft(view))
-        )
+    val runs = "%,d of %,d runs (%d%%)".formatLocal(Locale.ROOT, view.runsDone, view.runsTotal, percent(view))
+    val bytes = view.stage match {
+      case Stage.Pull => Some("%,.1f GB of rows".formatLocal(Locale.ROOT, view.bytes / BytesPerGb))
+      case Stage.Replay => None
     }
-    labelled(label = view.stage.label, parts = parts.flatten)
+    Vector(
+      Some("%,d of %,d hours".formatLocal(Locale.ROOT, view.hoursDone, view.hoursTotal)),
+      failed,
+      Some(runs),
+      bytes
+    ).flatten
   }
+
+  // How fast the stage is: runs per second once they are known, and for a pull the bytes per second.
+  def speeds(view: StageView): Vector[String] = {
+    val runs = view.runsPerSecond.map(speed => "%,.0f runs/s".formatLocal(Locale.ROOT, speed))
+    val bytes = view.stage match {
+      case Stage.Pull => Some("%,.0f MB/s".formatLocal(Locale.ROOT, view.bytesPerSecond / BytesPerMb))
+      case Stage.Replay => None
+    }
+    Vector(runs, bytes).flatten
+  }
+
+  // The share of the runs of a stage that is done, rounded down.
+  def percent(view: StageView): Int =
+    if (view.runsTotal > 0) math.min(100L, view.runsDone * 100 / view.runsTotal).toInt else 0
 
   // Every hour in flight has a line of its own with a bar. No line when no hour is in flight.
   def inFlight(view: StageView): Vector[String] =
@@ -100,6 +108,16 @@ class ProgressLines @Inject() () {
       duration(event.silentMs)
     )
 
+  // For a session that prints lines because Gradle would not pass a screen on: how to get the live panel.
+  val livePanel: String = labelled(
+    label = "live panel",
+    parts = Vector("start with ./gradlew -q --console=plain to see this session on one screen")
+  )
+
+  // For a session whose panel had the terminal: where its lines are.
+  def sessionLog(file: String): String =
+    labelled(label = "lines", parts = Vector(s"the lines of this session are in $file"))
+
   def counting(hoursCounted: Int, hoursTotal: Int, runs: Long): String =
     labelled(
       label = "pre-checks",
@@ -110,15 +128,7 @@ class ProgressLines @Inject() () {
       )
     )
 
-  private def runs(view: StageView): String =
-    "%,d of %,d runs (%d%%)".formatLocal(
-      Locale.ROOT,
-      view.runsDone,
-      view.runsTotal,
-      if (view.runsTotal > 0) math.min(100L, view.runsDone * 100 / view.runsTotal) else 0L
-    )
-
-  private def timeLeft(view: StageView): String = {
+  def timeLeft(view: StageView): String = {
     val left = view.secondsLeft.fold("time left not known") { seconds =>
       val minutes = math.max(1L, math.round(seconds / 60.0))
       if (minutes < 60) "about %d min left".formatLocal(Locale.ROOT, minutes)
@@ -131,27 +141,33 @@ class ProgressLines @Inject() () {
     }
   }
 
-  // The share is as wide for every hour, so that the lines of a heartbeat stand in columns.
-  private def withBar(view: HourView): String = {
-    val filled = view.percent * BarWidth / 100
-    val bar = "#" * filled + "." * (BarWidth - filled)
-    s"${view.hour.key} [$bar] ${share(view)}${state(view)}"
+  private def withBar(view: HourView): String =
+    s"${view.hour.key} ${bar(view.percent)} ${share(view)}${state(view).fold("")(word => s" $word")}"
+
+  // A bar is rounded down, like the number next to it.
+  def bar(percent: Int): String = {
+    val filled = percent * BarWidth / 100
+    s"[${"#" * filled}${"." * (BarWidth - filled)}]"
   }
 
-  private def share(view: HourView): String = view.phase match {
+  // The share is as wide for every hour, so that the lines of the hours stand in columns.
+  def share(view: HourView): String = view.phase match {
     case UnitProgress.Starting => UnitProgress.Starting
     case UnitProgress.Finishing => UnitProgress.Finishing
-    case _ => "%3d%%".formatLocal(Locale.ROOT, view.percent)
+    case _ => share(view.percent)
   }
 
-  private def state(view: HourView): String = view.state match {
-    case HourState.Normal => ""
-    case HourState.Slow => " slow"
-    case HourState.Quiet(silentMs) => s" quiet ${duration(silentMs)}"
-    case HourState.Stalled(silentMs) => s" STALLED ${duration(silentMs)}"
+  def share(percent: Int): String = "%3d%%".formatLocal(Locale.ROOT, percent)
+
+  // The one word of an hour that is not normal.
+  def state(view: HourView): Option[String] = view.state match {
+    case HourState.Normal => None
+    case HourState.Slow => Some("slow")
+    case HourState.Quiet(silentMs) => Some(s"quiet ${duration(silentMs)}")
+    case HourState.Stalled(silentMs) => Some(s"STALLED ${duration(silentMs)}")
   }
 
-  private def duration(millis: Long): String = {
+  def duration(millis: Long): String = {
     val seconds = millis / 1000
     if (seconds < 60) "%d s".formatLocal(Locale.ROOT, seconds)
     else if (seconds < 3600) "%dm %02ds".formatLocal(Locale.ROOT, seconds / 60, seconds % 60)
@@ -159,6 +175,6 @@ class ProgressLines @Inject() () {
   }
 
   // The label column is as wide as on every other line of the tool.
-  private def labelled(label: String, parts: Vector[String]): String =
+  def labelled(label: String, parts: Vector[String]): String =
     "%-12s%s".formatLocal(Locale.ROOT, label, parts.mkString(Separator))
 }

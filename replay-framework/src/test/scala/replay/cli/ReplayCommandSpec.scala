@@ -57,6 +57,8 @@ class ReplayCommandSpec extends AnyWordSpec with Matchers {
     }
   }
 
+  private val SessionLine = """\d\d:\d\d:\d\d INFO    (.*)""".r
+
   private def readReport(directory: Path): Report =
     decode[Report](Files.readString(directory.resolve("report.json"))).toOption.get
 
@@ -72,6 +74,34 @@ class ReplayCommandSpec extends AnyWordSpec with Matchers {
       report.totals.runs shouldBe planted.size
       report.totals.verdicts shouldBe planted.groupMapReduce(_.expectedVerdict.name)(_ => 1L)(_ + _)
       report.hours.map(row => (row.hour, row.done, row.runs)) shouldBe Vector((hour.key, true, planted.size.toLong))
+    }
+
+    "keep the lines of the session in a file of its folder, from the first to the last, as the console prints them" in {
+      val logged = Using.resource(Files.list(dataRoot.resolve("sessions"))) { sessions =>
+        sessions.iterator().asScala.toVector.flatMap { folder =>
+          Files.readAllLines(folder.resolve("console.log")).asScala
+        }
+      }
+      // "22:15:04 INFO    result      400 recorded runs": the time, the level, then what the tool says.
+      val told = logged.collect { case SessionLine(said) => said.take(12) }
+      val progress = Set("pulling     ", "in flight   ", "replaying   ")
+
+      told.size shouldBe logged.size
+      // The session was not started through Gradle, so it prints its lines, and says how to get the live panel.
+      told.filterNot(progress) shouldBe Vector(
+        "replay      ",
+        "pre-checks  ",
+        "store       ",
+        "live panel  ",
+        s"hour ${hour.key}".take(12),
+        s"hour ${hour.key}".take(12),
+        "result      ",
+        "groups      ",
+        "coverage    ",
+        "peak        ",
+        "time        ",
+        "report      "
+      )
     }
 
     "put every planted scenario into its own group, with the reason an engineer needs" in {
@@ -186,6 +216,8 @@ class ReplayCommandSpec extends AnyWordSpec with Matchers {
       hours.map { hour =>
         position(s"hour ${hour.key} pulled (") < position(s"hour ${hour.key} done (")
       } shouldBe Vector(true, true)
+      // The session was not started through Gradle, so it draws no panel, and says first how to get one.
+      text.head shouldBe "live panel  start with ./gradlew -q --console=plain to see this session on one screen"
     }
 
     "refuse to resume a session that does not exist" in {

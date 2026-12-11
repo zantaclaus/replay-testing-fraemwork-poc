@@ -1,6 +1,7 @@
 package replay.cli
 
 import com.google.inject.AbstractModule
+import java.time.Clock
 import java.util.concurrent.Executors
 import replay.adapter.ReplayAdapter
 import replay.config.ReplayOptions
@@ -22,6 +23,7 @@ final class ReplayModule(settings: ReplaySettings, adapter: ReplayAdapter, optio
     bind(classOf[ReplaySettings]).toInstance(settings)
     bind(classOf[ReplayAdapter]).toInstance(adapter)
     bind(classOf[ReplayOptions]).toInstance(options)
+    bind(classOf[Clock]).toInstance(Clock.system(settings.productionZone))
     bind(classOf[WarehouseRepository]).to(classOf[JdbcWarehouseRepository])
     bind(classOf[WarehouseConnector]).to(classOf[EnvWarehouseConnector])
     settings.sourceKind match {

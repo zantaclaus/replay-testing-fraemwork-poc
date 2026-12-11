@@ -44,7 +44,8 @@ class ReplaySettingsSpec extends AnyWordSpec with Matchers {
       intervalSeconds = 30,
       workerIntervalMs = 2000L,
       stalledAfterSeconds = 120,
-      slowBelow = 0.5
+      slowBelow = 0.5,
+      panelIntervalMs = 1000L
     ),
     warehouse = WarehouseSettings(
       url = "",
@@ -193,10 +194,11 @@ class ReplaySettingsSpec extends AnyWordSpec with Matchers {
       )
     }
 
-    "read the progress options by their short names, and the hour that the stand-in holds by its path" in {
+    "read the progress options by their short names, the panel and the hour that the stand-in holds by their paths" in {
       val options = Map(
         "progressSeconds" -> "10",
         "stalledAfterSeconds" -> "45",
+        "progress.panelIntervalMs" -> "0",
         "mock.sourceModel.stallHour" -> "2026112716",
         "mock.sourceModel.stallAfterRuns" -> "4000",
         "mock.sourceModel.stallSeconds" -> "180"
@@ -204,7 +206,7 @@ class ReplaySettingsSpec extends AnyWordSpec with Matchers {
 
       load(options = options) shouldBe Right(
         defaults.copy(
-          progress = defaults.progress.copy(intervalSeconds = 10, stalledAfterSeconds = 45),
+          progress = defaults.progress.copy(intervalSeconds = 10, stalledAfterSeconds = 45, panelIntervalMs = 0L),
           mock = defaults.mock.copy(sourceModel =
             defaults.mock.sourceModel.copy(stallHour = "2026112716", stallAfterRuns = 4000, stallSeconds = 180)
           )
@@ -225,14 +227,16 @@ class ReplaySettingsSpec extends AnyWordSpec with Matchers {
       val options = Map(
         "progressSeconds" -> "-1",
         "stalledAfterSeconds" -> "0",
-        "progress.slowBelow" -> "1.5"
+        "progress.slowBelow" -> "1.5",
+        "progress.panelIntervalMs" -> "-1"
       )
 
       load(options = options) shouldBe Left(
         ReplayError.Setup(
           "replay.progress.intervalSeconds must be at least 0; " +
             "replay.progress.workerIntervalMs and replay.progress.stalledAfterSeconds must be at least 1; " +
-            "replay.progress.slowBelow must be between 0 and 1"
+            "replay.progress.slowBelow must be between 0 and 1; " +
+            "replay.progress.panelIntervalMs must be at least 0"
         )
       )
     }

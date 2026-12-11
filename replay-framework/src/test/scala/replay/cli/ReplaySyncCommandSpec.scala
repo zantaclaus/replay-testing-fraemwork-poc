@@ -1,17 +1,18 @@
 package replay.cli
 
 import io.circe.jawn.decode
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.logging.Level
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import replay.TestLog
 import replay.TestSettings
 import replay.mock.SyntheticRunSource
 import replay.model.HourId
 import replay.model.ReplayError
-import replay.session.ProgressReporter
 import replay.store.PackManifest
 import scala.jdk.CollectionConverters._
 import scala.util.Using
@@ -41,6 +42,15 @@ class ReplaySyncCommandSpec extends AnyWordSpec with Matchers {
       arguments = roots ++ Seq(s"--from=${from.key}", s"--to=${to.key}") ++ more,
       command = classOf[ReplaySyncCommand]
     )
+
+  private val SessionLine = """\d\d:\d\d:\d\d (INFO|WARNING) +(.*)""".r
+  // What the live panel writes to a terminal: empty it, go to the first line, go to another line, clear the rest
+  // of a line, and clear all that is below.
+  private val Clear = "\u001b[2J"
+  private val Top = "\u001b\\[1;1H"
+  private val NextLine = "\u001b\\[\\d+;1H"
+  private val ClearLine = "\u001b[K"
+  private val ClearBelow = "\u001b[J"
 
   private def children(folder: Path): Vector[Path] =
     if (Files.isDirectory(folder)) Using.resource(Files.list(folder))(_.iterator().asScala.toVector.sorted)
@@ -110,59 +120,100 @@ class ReplaySyncCommandSpec extends AnyWordSpec with Matchers {
       children(staging) shouldBe Vector.empty
     }
 
-    "show the progress of the pull, warn about an hour that stalls, and say when it moves again" in {
-      // A window and a store of its own, and a stand-in warehouse that takes real time: 120 ms for every run.
-      // It holds the first hour for 5 seconds after its first batch. Progress is read every second, and an hour
-      // is stalled after 2 seconds.
-      val ownRoot = Files.createTempDirectory("replay-sync-command-spec-progress")
-      val quiet = HourId.parse("2026112709").toOption.get
-      val runs = SyntheticRunSource.runsIn(hour = quiet, replaySettings = settings)
-      val arguments = Seq(
-        "--agent=fixture",
-        s"--dataRoot=$ownRoot",
-        s"--reportRoot=$reportRoot",
-        s"--from=${quiet.key}",
-        s"--to=${quiet.next.next.key}",
-        "--mock.runsPerHour=60",
-        "--mock.payloadKb=1",
-        "--batchSize=8",
-        "--warehouseQueries=2",
-        "--progressSeconds=1",
-        "--stalledAfterSeconds=2",
-        "--progress.workerIntervalMs=100",
-        "--mock.sourceModel.timeScale=1",
-        "--mock.sourceModel.fixedMs=100",
-        "--mock.sourceModel.perRunMs=120",
-        "--mock.sourceModel.countMs=1",
-        s"--mock.sourceModel.stallHour=${quiet.key}",
-        "--mock.sourceModel.stallAfterRuns=8",
-        "--mock.sourceModel.stallSeconds=5"
-      )
-
-      val (ended, lines) = TestLog.of(classOf[ProgressReporter]) {
-        Bootstrap.run(arguments = arguments, command = classOf[ReplaySyncCommand])
-      }
-
-      val warning = Level.WARNING -> (s"hour ${quiet.key} pull STALLED · no new data for 2 s at 8 of $runs runs · " +
-        "the worker answers, the warehouse sends nothing · the tool keeps waiting")
-      // How long the hour was silent before the read that saw it move depends on the machine.
-      val movesAgain = lines.indexWhere { case (level, line) =>
-        level == Level.INFO && line.startsWith(s"hour ${quiet.key} pull moves again after ")
-      }
-
-      ended shouldBe Right(())
-      lines should contain(warning)
-      movesAgain should be > lines.indexOf(warning)
-      lines.map(_._2).filter(_.contains(" pulled (")).map(_.takeWhile(_ != '·').trim).toSet shouldBe
-        Set(s"hour ${quiet.key} pulled (2/2)", s"hour ${quiet.next.key} pulled (1/2)")
-      lines.map(_._2.take(12)).toSet should contain allOf ("pulling     ", "in flight   ")
-      Vector(quiet, quiet.next).map { pulled =>
-        Files.isRegularFile(
-          ownRoot.resolve("store").resolve("fixture").resolve(pulled.datadate).resolve(pulled.key.drop(8))
-            .resolve("manifest.json")
+    "show the progress of the pull on the live panel, keep its lines in the file of the session, warn about an " +
+      "hour that stalls, and say when it moves again" in {
+        // A window and a store of its own, and a stand-in warehouse that takes real time: 120 ms for every run.
+        // It holds the first hour for 5 seconds after its first batch. Progress is read every second, and an hour
+        // is stalled after 2 seconds. Gradle is quiet and has the plain console, so the panel has the terminal.
+        val ownRoot = Files.createTempDirectory("replay-sync-command-spec-progress")
+        val quiet = HourId.parse("2026112709").toOption.get
+        val runs = SyntheticRunSource.runsIn(hour = quiet, replaySettings = settings)
+        val arguments = Seq(
+          "--agent=fixture",
+          s"--dataRoot=$ownRoot",
+          s"--reportRoot=$reportRoot",
+          s"--from=${quiet.key}",
+          s"--to=${quiet.next.next.key}",
+          "--mock.runsPerHour=60",
+          "--mock.payloadKb=1",
+          "--batchSize=8",
+          "--warehouseQueries=2",
+          "--progressSeconds=1",
+          "--stalledAfterSeconds=2",
+          "--progress.workerIntervalMs=100",
+          "--mock.sourceModel.timeScale=1",
+          "--mock.sourceModel.fixedMs=100",
+          "--mock.sourceModel.perRunMs=120",
+          "--mock.sourceModel.countMs=1",
+          s"--mock.sourceModel.stallHour=${quiet.key}",
+          "--mock.sourceModel.stallAfterRuns=8",
+          "--mock.sourceModel.stallSeconds=5",
+          "--progress.panelIntervalMs=500",
+          "--gradleConsole=Plain",
+          "--gradleLogLevel=QUIET"
         )
-      } shouldBe Vector(true, true)
-    }
+
+        // The frames go to the error stream. The lines of the tool are not in it here: java.util.logging keeps the
+        // stream that the JVM began with.
+        val terminal = new ByteArrayOutputStream()
+        val ended = Console.withErr(new PrintStream(terminal, true, StandardCharsets.UTF_8)) {
+          Bootstrap.run(arguments = arguments, command = classOf[ReplaySyncCommand])
+        }
+        val logFile = children(ownRoot.resolve("sessions")).map(_.resolve("console.log")).head
+        // "22:15:04 WARNING hour 2026112709 pull STALLED": the time, the level, then what the tool says.
+        val lines = Files.readAllLines(logFile).asScala.toVector.collect { case SessionLine(level, said) =>
+          Level.parse(level) -> said
+        }
+
+        val warning = Level.WARNING -> (s"hour ${quiet.key} pull STALLED · no new data for 2 s at 8 of $runs runs · " +
+          "the worker answers, the warehouse sends nothing · the tool keeps waiting")
+        // How long the hour was silent before the read that saw it move depends on the machine.
+        val movesAgain = lines.indexWhere { case (level, line) =>
+          level == Level.INFO && line.startsWith(s"hour ${quiet.key} pull moves again after ")
+        }
+
+        ended shouldBe Right(())
+        lines should contain(warning)
+        movesAgain should be > lines.indexOf(warning)
+        lines.map(_._2).filter(_.contains(" pulled (")).map(_.takeWhile(_ != '·').trim).toSet shouldBe
+          Set(s"hour ${quiet.key} pulled (2/2)", s"hour ${quiet.next.key} pulled (1/2)")
+        lines.map(_._2.take(12)).toSet should contain allOf ("pulling     ", "in flight   ")
+        // The file has every line of the command: from its first, which was printed before the session had a folder,
+        // to its last. The panel had the terminal, so no line says how to get it, and one says where the lines are.
+        lines.map(_._2.take(12)).distinct.filterNot(_.startsWith("hour ")) shouldBe
+          Vector("sync        ", "pulling     ", "in flight   ", "lines       ", "synced      ")
+        lines should contain(Level.INFO -> s"lines       the lines of this session are in $logFile")
+        // The terminal: it is emptied once, and then every screen is drawn in place. Nothing in it ends a line.
+        val drawn = terminal.toString(StandardCharsets.UTF_8)
+        val screens = drawn.split(Top, -1).toVector
+        val total = runs + SyntheticRunSource.runsIn(hour = quiet.next, replaySettings = settings)
+        val last = screens.last.split(NextLine, -1).toVector
+        screens.head shouldBe Clear
+        screens.size should be > 5
+        drawn should not include "\n"
+        last.last shouldBe ClearBelow
+        val screen = last.dropRight(1).map(_.stripSuffix(ClearLine))
+        screen.head should startWith(s"session sync-")
+        screen.head should include(s" · ${quiet.key} to ${quiet.next.next.key} (2 hours) ")
+        screen.slice(2, 4) shouldBe Vector(
+          "pulling     [####################] 100%   done",
+          s"            2 of 2 hours · $total of $total runs (100%) · 0.0 GB of rows"
+        )
+        screen.dropRight(2).takeRight(3) shouldBe Vector(
+          "hours       00     06     12     18",
+          "20261127" + " " * 14 + "##",
+          "            # in the store   p pulling   . waiting   ! stalled   x failed"
+        )
+        screen.last should startWith("ended       ")
+        // A screen of the time when the first hour was held says so.
+        screens.exists(_.contains("STALLED")) shouldBe true
+        Vector(quiet, quiet.next).map { pulled =>
+          Files.isRegularFile(
+            ownRoot.resolve("store").resolve("fixture").resolve(pulled.datadate).resolve(pulled.key.drop(8))
+              .resolve("manifest.json")
+          )
+        } shouldBe Vector(true, true)
+      }
 
     "stop before it pulls when the warehouse refuses to count the runs" in {
       sync(from = hour.previous, to = hour, more = Seq("--mock.sourceModel.maxConcurrentQueries=0")) shouldBe Left(

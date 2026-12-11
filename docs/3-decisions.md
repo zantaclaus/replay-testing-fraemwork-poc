@@ -165,9 +165,9 @@ A rule does not search a document. The comparison has already found the differen
 
 ## D16. How the progress of a worker reaches the console
 
-D16 to D19 belong to the live progress (R16). The whole design, with the lines the console prints, is in [7-live-progress.md](7-live-progress.md).
+D16 to D20 belong to the live progress (R16). The whole design, with the lines the console prints, is in [7-live-progress.md](7-live-progress.md).
 
-This is the main decision of the four. The pull runs in a worker JVM, and the console belongs to the scheduler JVM.
+This is the main decision of them. The pull runs in a worker JVM, and the console belongs to the scheduler JVM.
 
 | Option | Pros | Cons |
 |---|---|---|
@@ -192,6 +192,7 @@ This is the main decision of the four. The pull runs in a worker JVM, and the co
 - **Decided in review, after the first test of the code.** The first version of the code was option D as it stands in the table: one line with all hours in flight. A column of bars turned out easier to scan than a row of numbers. The one line is removed, and there is no setting for the style.
 - **The price is more lines.** A heartbeat has one line for the totals and one for every hour in flight. That is up to 5 lines for a pull with 4 queries, and up to 9 for a replay with 8 workers. It is never the 13 lines of option C, because only one stage is shown at a time. The interval is a setting for a session that prints too much.
 - **A bar is plain text.** It has 20 places of `#` and `.` on a whole line, and the line is printed again at every interval. Nothing is drawn again in place, which is what rules out option A.
+- **Option A became possible later, with two Gradle flags.** Gradle passes output that is drawn in place on when it is started with `-q --console=plain`. The live panel of [D20](#d20-how-a-live-panel-reaches-the-screen) uses that. The lines of this decision stay the default: they need no flags, and they read the same in a terminal, in a file and in a CI log.
 - **The stage the session waits for** is the pull while hours remain to pull, and the replay after that. While the pull runs, the replay shows through its `hour ... done` lines, as today.
 - **Every line has a label** (`pulling`, `in flight`, `replaying`), so each line can be read and searched on its own.
 - **Why 30 seconds:** in the source model a batch of 2,000 runs takes 17 to 35 seconds. So nearly every line shows new runs, and the engineer waits half a minute at most to see that the pull is alive.
@@ -224,6 +225,29 @@ Why 2 minutes: the longest normal silence is the fixed cost of a query. In the s
 - **The new part is that the engineer can see it.** The console names the hour and says how long it has been silent, so the engineer can decide.
 - **Option B stays a candidate for a later change.** The first version of the design proposed it. If it is taken up: the limit must count from the last data, so that a pull that still receives rows is never stopped. A stopped hour keeps nothing, because a pack enters the store only when its hour is complete. And the limit must lie above the query timeout, so that the driver's own message comes first.
 
+## D20. How a live panel reaches the screen
+
+The lines of D17 are a log. A live panel is one screen that shows the whole session and is drawn again in place. D17 ruled that out for the console of a session: Gradle passes on whole lines from a `JavaExec` task, and it owns the last line of the terminal. The question is whether a panel is possible another way, and how.
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. The session draws the panel on its own terminal,** when Gradle is started with `-q --console=plain` | One command in one terminal. Scala with specs. | Two flags to add. A terminal cannot scroll lines and hold a screen in place at once, so the lines must go somewhere else while the panel is up. The session cannot see its terminal. |
+| **B. Gradle's own status line** shows the totals | One terminal, nothing to start. | Only Gradle's internal interfaces write there, and they can change with every Gradle version. The code for it would be logic in the build, which C1 keeps out. And it is one line, not a panel. |
+| **C. The scheduler writes its screen to a file, and a shell script shows it** in a second terminal | A few lines of shell. No second Gradle. | A shell script is source that is not Scala (C1), the build cannot test it, and it does not run on Windows. |
+| **D. The same file, and a Scala command `replayWatch` shows it** in a second terminal | Scala with specs. The console of the session keeps its lines. | A second command to start, in a second terminal, with the same two flags. A second Gradle daemon. |
+| **E. Only the file.** The engineer shows it with `watch cat` | No viewer to build. | `watch` is not on every machine. The engineer has to find the path of every new session. Nothing says that a session has ended or stopped. |
+
+**Decision: A.** A session that is started with `./gradlew -q --console=plain` draws the panel itself, and its lines go to a file. Without the two flags a session prints the lines of D17, as before.
+
+- **D was built first, and taken out in review.** The first version of this decision held A to be impossible under Gradle, and chose D. The trial for D then showed that Gradle passes a screen that is drawn in place on at once, when it is started with `-q` and `--console=plain`. What holds for a viewer holds for the session itself. And a second command in a second terminal is more than an engineer should have to start to see a session. So the viewer and its file are removed, and nothing of D is left as an option.
+- **Why the two Gradle flags:** a screen that is drawn in place has no line ends. It was tried with a `JavaExec` task: without `-q` Gradle holds such output back until a line ends, and with its own console it draws its status over the panel. The Gradle tasks pass both values on to the command, and a session draws only when they are `plain` and `quiet`. A session without them prints one line that names the two flags.
+- **The lines go to a file.** Every session writes the lines of its console to `console.log` in its folder. While the panel has the terminal, the console itself is silent, and the lines are in that file only. The result lines are printed under the last screen. So no line of D17 is lost, and what a session printed can still be read when the terminal is closed.
+- **The scheduler draws the screen.** The numbers and the state of every hour live in the scheduler JVM. The panel is made from the view that the lines are made from, so the two cannot differ.
+- **The screens go to the stream of the lines.** The lines of the tool go to the error stream. The screens go there too, so the first lines, the screens and the last lines reach the terminal in the order in which they were written. This was tried: on two streams nothing keeps that order.
+- **The session cannot see its terminal.** Under Gradle the command has no terminal of its own. It cannot ask for the size, so the panel has a fixed width of 110 columns. And it cannot tell a terminal from a file, so a session whose output goes to a file or to a CI log is started without the two flags, or with the panel turned off.
+- **The price of D is gone:** no second Gradle daemon, and no file that is written every 2 seconds for a viewer that may not run.
+- **The layout and the rules are in** [7-live-progress.md, section 7.12](7-live-progress.md#712-the-live-panel).
+
 ## Where this design differs from the current system
 
 | Area | Current system | This design | Why |
@@ -244,7 +268,7 @@ Why 2 minutes: the longest normal silence is the fixed cost of a query. In the s
 | Build plugin | Kotlin plugin | none: `JavaExec` tasks, all logic in Scala `main` classes | C1 |
 | Commands | `replayFetch`, `replayCoverage` | `replaySync`, `replayProbe`; coverage is part of `replay` and `replayReport` | follows the two halves |
 | Words | "run" means two things | "recorded run" and "session" | clarity |
-| While it runs | one line when an hour is done | progress lines every 30 s, a line for every pulled hour, a warning for a stalled hour | R16 |
+| While it runs | one line when an hour is done | progress lines every 30 s, a line for every pulled hour, a warning for a stalled hour. With two Gradle flags: the whole session on one screen that is drawn in place | R16 |
 
 ## Libraries the framework adds
 

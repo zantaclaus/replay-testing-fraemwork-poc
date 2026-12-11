@@ -15,9 +15,16 @@ class MainsSpec extends AnyWordSpec with Matchers {
   private val TimeLimitSeconds = 120L
   // "12:34:56 SEVERE  SETUP: unknown step 'paint'": the time, the level, then what the tool says.
   private val LogLine = """\S+\s+\S+\s+(.*)""".r
+  // The same, and only for a line that starts with a time: a JVM may print lines of its own before the tool does.
+  private val TimedLine = """\d\d:\d\d:\d\d \S+\s+(.*)""".r
 
   private val dataRoot = Files.createTempDirectory("replay-mains-spec")
   private val reportRoot = Files.createTempDirectory("replay-mains-spec-reports")
+  // A store of its own for the one main that really pulls, so that the other mains find nothing.
+  private val panelRoot = Files.createTempDirectory("replay-mains-spec-panel")
+  // A second start of ReplaySyncMain: a real pull of one small hour, by a Gradle that is quiet and has the plain
+  // console. So the live panel has the terminal.
+  private val WithPanel = "ReplaySyncMain, with the live panel"
 
   private case class Ended(
       exitCode: Int,
@@ -43,12 +50,22 @@ class MainsSpec extends AnyWordSpec with Matchers {
     "ReplayReportMain" -> Seq.empty,
     "ReplayProbeMain" -> Seq("--hour=2026112722", "--batchSizes=none"),
     "ReplayCleanMain" -> Seq("--session=../outside"),
-    "UnitWorkerMain" -> Seq("--step=paint", "--session=mains-spec", "--hour=2026112722")
+    "UnitWorkerMain" -> Seq("--step=paint", "--session=mains-spec", "--hour=2026112722"),
+    WithPanel -> Seq(
+      s"--dataRoot=$panelRoot",
+      "--from=2026112722",
+      "--to=2026112723",
+      "--mock.runsPerHour=60",
+      "--mock.payloadKb=1",
+      "--gradleConsole=Plain",
+      "--gradleLogLevel=QUIET"
+    )
   )
 
-  // All mains run side by side: the spec then takes as long as the slowest of them.
-  private lazy val started: Map[String, Started] = options.map { case (main, own) =>
-    main -> start(main = main, own = own)
+  // All mains run side by side: the spec then takes as long as the slowest of them. The name of the main is the
+  // first word of the name of its start.
+  private lazy val started: Map[String, Started] = options.map { case (name, own) =>
+    name -> start(main = name.takeWhile(_ != ','), own = own)
   }
 
   private def start(main: String, own: Seq[String]): Started = {
@@ -119,6 +136,28 @@ class MainsSpec extends AnyWordSpec with Matchers {
     "end ReplayCleanMain with the setup code when the session id is not a folder name" in {
       ended("ReplayCleanMain") shouldBe Ended(exitCode = 10, lastLine = "SETUP: '../outside' is not a session id")
     }
+
+    "write the lines and the live panel of ReplaySyncMain to one stream, in the order in which they come: the " +
+      "first line, the screens, and the last lines under the last screen" in {
+        val exitCode = ended(WithPanel).exitCode
+        val output = Files.readString(started(WithPanel).output)
+        val emptied = output.indexOf("\u001b[2J")
+        val belowLastScreen = "\u001b[J"
+        val lastScreenEnds = output.lastIndexOf(belowLastScreen)
+        def told(part: String): Vector[String] =
+          part.linesIterator.collect { case TimedLine(said) => said.take(12) }.toVector
+
+        exitCode shouldBe 0
+        emptied should be >= 0
+        Vector(
+          told(output.take(emptied)),
+          told(output.slice(emptied, lastScreenEnds)),
+          told(output.drop(lastScreenEnds + belowLastScreen.length))
+        ) shouldBe Vector(Vector("sync        "), Vector.empty, Vector("lines       ", "synced      "))
+        // No screen ends a line, so nothing scrolls, and the screens say how the session began and ended.
+        output.slice(emptied, lastScreenEnds) should not include "\n"
+        output.slice(emptied, lastScreenEnds) should (include("\u001b[1;1Hsession sync-") and include("ended       "))
+      }
 
     "end UnitWorkerMain with the setup code when the step is unknown" in {
       ended("UnitWorkerMain") shouldBe Ended(exitCode = 10, lastLine = "SETUP: unknown step 'paint'")

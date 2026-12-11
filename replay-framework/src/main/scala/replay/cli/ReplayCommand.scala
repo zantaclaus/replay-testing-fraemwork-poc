@@ -8,6 +8,7 @@ import replay.adapter.ReplayAdapter
 import replay.config.ReplayOptions
 import replay.config.ReplaySettings
 import replay.logging.Logging
+import replay.logging.SessionLog
 import replay.model.HourId
 import replay.model.ReplayError
 import replay.model.Verdict
@@ -48,7 +49,8 @@ class ReplayCommand @Inject() (
     resourceSampler: ResourceSampler,
     resultsReader: ResultsReader,
     windowOptions: WindowOptions,
-    janitor: Janitor
+    janitor: Janitor,
+    sessionLog: SessionLog
 )(implicit executionContext: ExecutionContext)
     extends Command
     with Logging {
@@ -57,7 +59,9 @@ class ReplayCommand @Inject() (
 
   override def run(): EitherT[Future, ReplayError, Unit] = {
     val started = System.currentTimeMillis()
-    for {
+    // R16: every line of the command is kept, and goes into the file of the session once it has a folder.
+    sessionLog.keep()
+    val ran = for {
       _ <- EitherT.fromEither[Future](prechecks.environment())
       _ = if (replayOptions.flag("dryRun")) () else logCleaned(janitor.sweep())
       state <- EitherT.fromEither[Future](session())
@@ -73,6 +77,7 @@ class ReplayCommand @Inject() (
           EitherT.rightT[Future, ReplayError](log.info("dry run     nothing was pulled or replayed"))
         else execute(state = state, hours = hours, plan = plan, started = started)
     } yield ()
+    EitherT(ran.value.andThen { case _ => sessionLog.close() })
   }
 
   private def execute(
@@ -83,6 +88,7 @@ class ReplayCommand @Inject() (
   ): EitherT[Future, ReplayError, Unit] =
     for {
       _ <- EitherT.fromEither[Future](sessionStore.save(state))
+      _ = sessionLog.writeTo(state.session)
       _ = logCleaned(janitor.makeRoom(bytes = plan.bytesToEvict, keep = hours.toSet))
       _ = janitor.claimStaging(state.session)
       _ = cleanUpOnInterrupt(state.session)
@@ -185,7 +191,7 @@ class ReplayCommand @Inject() (
           agent = replayAdapter.name,
           hours = hours.map(_.key),
           fingerprint = current,
-          options = replayOptions.values ++ earlier.map(saved => "runsOf" -> saved.session),
+          options = replayOptions.fromEngineer ++ earlier.map(saved => "runsOf" -> saved.session),
           startedAt = LocalDateTime.now(replaySettings.productionZone).toString
         )
     }

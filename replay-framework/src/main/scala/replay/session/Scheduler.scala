@@ -41,8 +41,10 @@ class Scheduler @Inject() (
 ) extends Logging {
 
   // Only the sync half: every hour that is not in the store yet is pulled, at most maxConcurrentQueries at once.
+  // The window has every hour of the command, also those in the store: the panel shows them all.
   def syncOnly(
       session: String,
+      window: Vector[HourId],
       hours: Vector[HourId],
       expectedRuns: Map[HourId, Long],
       replayOptions: ReplayOptions
@@ -51,13 +53,14 @@ class Scheduler @Inject() (
     val syncQueue = ExecutionContext.fromExecutor(syncPool)
     progressReporter.start(
       session = session,
+      window = window,
       toPull = runsToPull(hours = hours, expectedRuns = expectedRuns),
       toReplay = Map.empty
     )
     val pending = hours.map { hour =>
       pull(hour = hour, session = session, replayOptions = replayOptions)(syncQueue).map { pulled =>
         val result = pulled.flatMap(_ => packReader.manifest(dataLayout.packDirectory(hour)).left.map(_.message))
-        result.left.foreach(reason => progressReporter.line(s"hour ${hour.key} FAILED: $reason"))
+        result.left.foreach(reason => progressReporter.line(failed(hour = hour, reason = reason)))
         hour -> result
       }(syncQueue)
     }
@@ -85,6 +88,7 @@ class Scheduler @Inject() (
     }.toMap
     progressReporter.start(
       session = session,
+      window = hours,
       toPull = runsToPull(hours = hours, expectedRuns = expectedRuns),
       toReplay = hours.map { hour =>
         hour -> finished.get(hour).fold(runsToReplay(hour = hour, session = session, expectedRuns = expectedRuns))(
@@ -214,10 +218,18 @@ class Scheduler @Inject() (
   }
 
   // Counting the hour and printing its line is one step, so the lines come in the order of their numbers.
+  // The line of a failed hour has the reason at its end, where the panel would cut it off. So the panel gets the
+  // line that a failed pull of `replaySync` prints.
   private def finish(outcome: HourOutcome, progress: Scheduler.Progress): HourOutcome = progress.synchronized {
-    progressReporter.line(progress.line(outcome))
+    val text = progress.line(outcome)
+    outcome.summary.failure match {
+      case Some(reason) => progressReporter.line(text = text, onPanel = failed(hour = outcome.hour, reason = reason))
+      case None => progressReporter.line(text)
+    }
     outcome
   }
+
+  private def failed(hour: HourId, reason: String): String = s"hour ${hour.key} FAILED: $reason"
 
   // A failed hour leaves its summary on disk too, so that the reports can be written again later with the hour in
   // them. Resume ignores a summary that is not done, and runs the hour again.

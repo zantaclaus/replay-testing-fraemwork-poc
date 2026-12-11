@@ -33,7 +33,7 @@ Each package may use only the packages above it in this list.
 | Package | What lives there | Start reading at |
 |---|---|---|
 | `replay.model` | Pure data: `HourId`, `RecordedRun`, `Verdict`, `Difference`, `ComparisonRule`, `RunResult`, `UnitSummary`, `UnitProgress`, `ReplayError`, `NoPrint` | `RecordedRun`, `Verdict` |
-| `replay.logging` | The logging helper. It refuses `NoPrint` values | `ReplayLogger` |
+| `replay.logging` | The logging helper. It refuses `NoPrint` values. And the file of the lines of a session, `console.log`, which also keeps the console silent while the live panel has the terminal (R16) | `ReplayLogger` |
 | `replay.config` | Options from the command line, settings from HOCON | `ReplaySettings` |
 | `replay.adapter` | **The contract a new agent implements** | `ReplayAdapter` |
 | `replay.wiring` | **The only class that touches the engine types** | `EngineWiring` |
@@ -43,7 +43,7 @@ Each package may use only the packages above it in this list.
 | `replay.source` | **The one interface to recorded data**, and the warehouse source built on the repository | `RunSource` |
 | `replay.mock` | The stand-in warehouse and the source model | `SyntheticRunSource` |
 | `replay.store` | Packs on disk: layout, writer, reader, manifest, and the janitor that cleans and evicts | `DataLayout` |
-| `replay.progress` | Live progress (R16): the progress file that a worker writes, its reader, the numbers of a stage (speed, time left, slow and stalled hours) and the text of the lines | `ProgressView` |
+| `replay.progress` | Live progress (R16): the progress file that a worker writes, its reader, the numbers of a stage (speed, time left, slow and stalled hours), the text of the lines, and the live panel: its screen, the characters that draw it in place, and the writer that puts them on the terminal | `ProgressView` |
 | `replay.sync` | The sync step of one hour: rows to a pack | `HourSync` |
 | `replay.replayer` | The replay step: production wiring, one run, one hour | `RunReplayer` |
 | `replay.coverage` | Coverage: the agent on the workers, the scope, the state of every line without compiler noise, the source text, the verdict | `CoverageAnalyzer` |
@@ -63,6 +63,9 @@ Where do I look when...
 | An hour failed or hangs | `session/Scheduler.scala`, `session/WorkerLauncher.scala`, and `units/<hour>/*.log` in the session folder |
 | A progress line shows a wrong number | `progress/ProgressView.scala`, and `units/<hour>/<step>-progress.json` in the session folder |
 | A progress line reads wrong | `progress/ProgressLines.scala` |
+| The live panel shows something wrong | `progress/ProgressPanel.scala` for the screen, and `sessions/<session>/console.log` for the lines that the session wrote under it |
+| No panel is drawn, or the screen is broken | `config/ReplayOptions.scala` (`drawsInPlace`), `session/ProgressReporter.scala`, `progress/PanelFrame.scala`. The panel needs `./gradlew -q --console=plain` and a terminal of 110 columns |
+| A line is missing in `console.log`, or the console stays silent | `logging/SessionLog.scala` |
 | No progress line comes, or an hour is called stalled | `session/ProgressReporter.scala`, `progress/WorkerProgress.scala`, and the settings `replay.progress.*` |
 | The tool refused to start | `precheck/Prechecks.scala`, `config/ReplayOptions.scala` |
 | I need another option or limit | `resources/reference.conf`, `config/ReplaySettings.scala` |
@@ -88,6 +91,9 @@ ReplayMain -> Bootstrap                 read options, find the adapter, load set
     Scheduler.run                       two queues: sync (4) and replay (workers)
       ProgressReporter.start            a timer: read the progress files of the running workers, print the progress (R16)
         ProgressReader -> ProgressView -> ProgressLines
+        ProgressPanel -> PanelFrame -> PanelTerminal
+                                        with -q --console=plain, every second: the same progress as one screen,
+                                        drawn in place; the lines then go to console.log only (SessionLog)
       WorkerLauncher.run("sync")        child JVM: UnitWorkerMain
         WorkerProgress.start            sync-progress.json, replaced every 2 s: rows, bytes and runs so far
         HourSync.wholeHour
@@ -301,7 +307,7 @@ What these numbers do not prove:
 | R13 resource evidence | **Built** | The scheduler samples its heap, the process memory of all JVMs and the disk every 5 s. Every worker samples its heap every 2 s. `resources.csv`, and four charts of at most 600 points with the line broken at gaps. Process memory comes from `ps` (macOS and Linux) |
 | R14 pre-checks | **Built** | Hours with data, free disk, store cap. The pre-check deletes nothing, also not on a dry run |
 | R15 cleanup | **Built** | No raw rows on disk. Staging removed on every outcome and on interrupt. When `replay`, `replaySync` or `replayClean` starts: sessions older than 7 days, packs unused for 7 days, staging of a dead process. `replayClean` on request |
-| R16 live progress | **Built**, tried on the mock | Every worker writes a progress file every 2 s. Every 30 s the scheduler prints a totals line (`pulling` or `replaying`) and an `in flight` line with a bar for every hour in flight. It also prints a `pulled` line for every hour, a `counting runs` line in a long pre-check, and a warning when an hour sends nothing for 2 minutes. A stalled hour is reported and not stopped (D19). The design is [7-live-progress.md](7-live-progress.md) |
+| R16 live progress | **Built**, tried on the mock | Every worker writes a progress file every 2 s. Every 30 s the scheduler prints a totals line (`pulling` or `replaying`) and an `in flight` line with a bar for every hour in flight. It also prints a `pulled` line for every hour, a `counting runs` line in a long pre-check, and a warning when an hour sends nothing for 2 minutes. A stalled hour is reported and not stopped (D19). A session that is started with `./gradlew -q --console=plain` shows the live panel in place of the lines: one screen with both stages, the hours in flight, the last changes and a map of the window, drawn again in place every second on the terminal of the session (D20). Every session writes its lines to `console.log` in its folder. The design is [7-live-progress.md](7-live-progress.md) |
 | N1 speed | **Built**, measured on the mock | Section 4.7 |
 | N2 warehouse load | **Built** | One setting. The stand-in refuses queries above the cap |
 | N3 memory | **Built** | Fixed heap per JVM, streaming everywhere |
@@ -317,7 +323,7 @@ What these numbers do not prove:
 | JDBC data source | **Built, never run against a real warehouse** | Three queries, each filtered on `datadate` and `hour`, nothing sorted or grouped on the server. Specs check the SQL text, the bound values and the row mapping with Mockito on the JDBC types. The dialect and the column types of the real warehouse still have to be confirmed |
 | Commands | **Built**, all seven | `replay`, `replaySync`, `replayRun`, `replayCompare`, `replayReport`, `replayProbe`, `replayClean` |
 | Middle loop | **Built** | `-Preplay.runsOf=<session> -Preplay.verdicts=...` replays only the runs that were not a Match |
-| Specs | **Built**: 90 spec classes and 592 tests in the framework, 2 spec classes and 19 tests in the sample agent | Every source file of the framework has a spec of its own, except two that hold only interfaces. The framework has an end-to-end spec on a small test agent of its own (`ReplayCommandSpec`), and the sample agent has another |
+| Specs | **Built**: 94 spec classes and 652 tests in the framework, 2 spec classes and 19 tests in the sample agent | Every source file of the framework has a spec of its own, except two that hold only interfaces. The framework has an end-to-end spec on a small test agent of its own (`ReplayCommandSpec`), and the sample agent has another |
 
 ### Compiler noise the coverage gap list leaves out
 
@@ -348,7 +354,7 @@ On the sample agent this turns 10 reported lines into the 3 real ones: a catalog
 | 2. Request context | Install the context the way the engine expects it, inside `EngineWiring.runTask`. Today fakes can read it from `CurrentRecording.requestContext` | one file |
 | 3. Data source | Set `replay.source.kind = jdbc`, `replay.warehouse.url` and the two table names. Export `REPLAY_WAREHOUSE_USER` and `REPLAY_WAREHOUSE_PASSWORD`. Check the three SQL statements in `JdbcWarehouseRepository` against the real dialect and column types (`datadate` is bound as text, timestamps are read in the production zone). Then run `replayProbe` on one busy hour | settings, maybe one file |
 | 4. Gradle tasks | Apply `gradle/replay-tasks.gradle.kts` in the agent module's build file, one line. It adds seven tasks, from `replay` to `replayClean`. Set `replayZone` in `gradle.properties` and `replay.productionZone` in the adapter's settings | build script |
-| 5. Logging | Point `ReplayLogger` at the project logging helper | one file |
+| 5. Logging | Point `ReplayLogger` at the project logging helper. `SessionLog` listens to the same logging, to write `console.log` and to keep the console silent under the live panel: point it at the helper too | two files |
 | 6. Annotations | The code uses `com.google.inject.Inject` and `Singleton`. Swap the imports if the repository uses another package | imports |
 
 What we expect to break:
@@ -376,7 +382,7 @@ What we expect to break:
 
 ## 4.11 Defects that the specs found
 
-Writing a spec for every class showed about 30 defects in the main code. They are fixed, each with a spec, except the weak points at the end of this section.
+Writing a spec for every class showed about 30 defects in the main code. They are fixed, each with a spec, except the weak points at the end of this section. The last row of the table came later, from a real session.
 
 ### What was fixed
 
@@ -402,6 +408,7 @@ Writing a spec for every class showed about 30 defects in the main code. They ar
 | Settings | Only four limits were checked | Six more groups of limits are checked at start-up |
 | Stand-in warehouse | Made-up runs repeated from hour to hour. A fetch by id invented a run for any id. A slot stayed taken when a sleeping query was interrupted. Two instances in one JVM could give a slot the same name | Each is fixed |
 | Fingerprint | Names and contents went into the digest without their lengths | The lengths are part of it |
+| Interrupt | An interrupt stopped the workers that ran, but the queues of the scheduler could still start the workers of the hours that waited. Nothing stopped these: they pulled their hours to the end, the staging folder of the session stayed, and they counted against the cap of the warehouse, so that the stand-in refused a session that was started right after (R15, N2). A real session that was stopped with Ctrl-C showed it, not a spec | After a stop, `WorkerLauncher` starts no worker. The stop returns when the stopped workers have ended, so the staging folder is removed after them |
 
 Two of these changes show to a user: a session of an older build cannot be resumed (its fingerprint was made another way, and the code changed anyway), and the made-up data of the stand-in warehouse differs from before.
 

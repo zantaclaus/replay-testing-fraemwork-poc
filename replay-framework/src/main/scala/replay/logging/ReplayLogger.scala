@@ -22,9 +22,12 @@ final class ReplayLogger private (underlying: Logger) {
 object ReplayLogger {
   val Refused = "refused to log a no-print value"
 
+  // A line on the console: the time, the level, the text.
+  val LineFormat = "%1$tT %4$-7s %5$s%n"
+
   // Must run before the first logger is created: java.util.logging reads the format once.
   def configure(): Unit = {
-    System.setProperty("java.util.logging.SimpleFormatter.format", "%1$tT %4$-7s %5$s%n")
+    System.setProperty("java.util.logging.SimpleFormatter.format", LineFormat)
     ()
   }
 

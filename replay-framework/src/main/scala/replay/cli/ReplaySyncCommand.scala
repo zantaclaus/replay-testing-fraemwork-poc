@@ -6,6 +6,7 @@ import replay.adapter.ReplayAdapter
 import replay.config.ReplayOptions
 import replay.config.ReplaySettings
 import replay.logging.Logging
+import replay.logging.SessionLog
 import replay.model.HourId
 import replay.model.ReplayError
 import replay.precheck.Prechecks
@@ -30,15 +31,18 @@ class ReplaySyncCommand @Inject() (
     scheduler: Scheduler,
     workerLauncher: WorkerLauncher,
     windowOptions: WindowOptions,
-    janitor: Janitor
+    janitor: Janitor,
+    sessionLog: SessionLog
 )(implicit executionContext: ExecutionContext)
     extends Command
     with Logging {
 
   private val BytesPerGb = 1024.0 * 1024 * 1024
 
-  override def run(): EitherT[Future, ReplayError, Unit] =
-    for {
+  override def run(): EitherT[Future, ReplayError, Unit] = {
+    // R16: every line of the command is kept, and goes into the file of the session once it has a folder.
+    sessionLog.keep()
+    val ran = for {
       _ <- EitherT.fromEither[Future](prechecks.storeEnvironment())
       _ = if (replayOptions.flag("dryRun")) () else janitor.sweep()
       hours <- EitherT.fromEither[Future](windowOptions.hours())
@@ -55,14 +59,22 @@ class ReplaySyncCommand @Inject() (
           EitherT.rightT[Future, ReplayError](log.info("dry run     nothing was pulled"))
         else {
           janitor.makeRoom(bytes = plan.bytesToEvict, keep = hours.toSet)
-          EitherT(Future(pull(toSync = toSync, expectedRuns = plan.runsToSync)))
+          EitherT(Future(pull(hours = hours, toSync = toSync, expectedRuns = plan.runsToSync)))
         }
     } yield ()
+    EitherT(ran.value.andThen { case _ => sessionLog.close() })
+  }
 
-  private def pull(toSync: Vector[HourId], expectedRuns: Map[HourId, Long]): Either[ReplayError, Unit] = {
+  private def pull(
+      hours: Vector[HourId],
+      toSync: Vector[HourId],
+      expectedRuns: Map[HourId, Long]
+  ): Either[ReplayError, Unit] = {
     val session = SessionStore.SyncPrefix + sessionStore.newId()
     val started = System.currentTimeMillis()
     janitor.claimStaging(session)
+    // A sync that finds every hour in the store starts no worker, and leaves no folder behind.
+    if (toSync.nonEmpty) sessionLog.writeTo(session)
     // R15: an interrupt stops the workers and removes whatever was half built.
     Runtime.getRuntime.addShutdownHook(new Thread(() => {
       workerLauncher.stopAll()
@@ -70,6 +82,7 @@ class ReplaySyncCommand @Inject() (
     }))
     val synced = scheduler.syncOnly(
       session = session,
+      window = hours,
       hours = toSync,
       expectedRuns = expectedRuns,
       replayOptions = replayOptions

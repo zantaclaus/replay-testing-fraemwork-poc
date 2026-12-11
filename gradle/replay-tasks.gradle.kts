@@ -7,6 +7,12 @@
 val replayZone = providers.gradleProperty("replayZone").orElse("UTC")
 val replayOptions = providers.gradlePropertiesPrefixedBy("replay.")
 val testClasspath = the<SourceSetContainer>()["test"].runtimeClasspath
+// How Gradle was started. A session draws its live panel in place, and that reaches the terminal only in quiet mode
+// with the plain console. The command itself cannot see its terminal, so the task tells it.
+val gradleStart = listOf(
+    "--gradleConsole=${gradle.startParameter.consoleOutput}",
+    "--gradleLogLevel=${gradle.startParameter.logLevel}"
+)
 
 mapOf(
     "replay" to ("replay.cli.ReplayMain" to "Pre-checks, sync what is missing, replay every recorded run, report."),
@@ -25,7 +31,7 @@ mapOf(
         // N3: fixed heap. S4: no heap dumps. N5: the production time zone.
         jvmArgs("-Xmx1g", "-XX:-HeapDumpOnOutOfMemoryError", "-Duser.timezone=${replayZone.get()}")
         argumentProviders.add(CommandLineArgumentProvider {
-            replayOptions.get().map { (name, value) -> "--${name.removePrefix("replay.")}=$value" }
+            replayOptions.get().map { (name, value) -> "--${name.removePrefix("replay.")}=$value" } + gradleStart
         })
     }
 }
