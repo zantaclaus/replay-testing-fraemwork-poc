@@ -1,0 +1,51 @@
+.panel {
+  padding: 24px;
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.count {
+  color: var(--ink-label);
+  font-size: 14px;
+}
+
+.number {
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  margin-top: 16px;
+}
+
+.there {
+  margin: 10px 0 0;
+  color: var(--ink-label);
+  font-size: 13px;
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--page);
+  color: var(--ink-secondary);
+  font-size: 14px;
+}

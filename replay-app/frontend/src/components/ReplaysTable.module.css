@@ -1,0 +1,118 @@
+.card {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: clip;
+}
+
+.table th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--quiet-fill);
+  color: var(--ink-label);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--row-line);
+  font-size: 14px;
+  vertical-align: middle;
+}
+
+/* The link of a row covers the whole row, so the row is the place that the link is measured from. */
+.table tbody tr {
+  position: relative;
+}
+
+.table tbody tr:hover td {
+  background: var(--quiet-fill);
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.rowLink {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.rowLink:hover {
+  color: var(--ink-label);
+}
+
+.rowLink::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.tag {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.digest {
+  color: var(--ink-label);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.table td.range {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.stateWithHours {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.badge {
+  align-self: flex-start;
+}
+
+.hours {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.track {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.fill {
+  height: 100%;
+  background: var(--blue);
+}
+
+.hoursText {
+  color: var(--ink-label);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.table td.none {
+  color: var(--ink-quiet);
+}
+
+.table td.startedAt {
+  color: var(--ink-label);
+  white-space: nowrap;
+}

@@ -1,0 +1,103 @@
+/* The six columns need 920px to be read. A page of 1024px has that room. On a narrower page the table keeps
+   that width, and its card scrolls sideways. */
+.rules {
+  width: 100%;
+  min-width: 920px;
+  overflow: clip;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+/* A header cell. The cell with the id of a rule is the header of its row, and has the same look, as in the frame. */
+.rules th {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--quiet-fill);
+  color: var(--ink-label);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.rules td {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--row-line);
+  font-size: 14px;
+  vertical-align: middle;
+}
+
+.rules tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.rule {
+  width: 17%;
+}
+
+.kind {
+  width: 14%;
+}
+
+.status {
+  width: 10%;
+}
+
+.pattern {
+  width: 24%;
+}
+
+.reason {
+  width: 23%;
+}
+
+.rules th.hits {
+  width: 12%;
+  text-align: right;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.approved {
+  background: var(--match-fill);
+  color: var(--match-text);
+}
+
+.proposed {
+  border: 1px dashed var(--ink-placeholder);
+  color: var(--ink-secondary);
+}
+
+.rules td.count,
+.rules td.unused,
+.rules td.wouldCover {
+  text-align: right;
+}
+
+.rules td.count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* An approved rule that was never used is a candidate to delete. */
+.rules td.unused {
+  color: var(--couldnt-text);
+  font-weight: 500;
+}
+
+.rules td.wouldCover {
+  color: var(--ink-label);
+}

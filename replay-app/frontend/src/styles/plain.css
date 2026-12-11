@@ -1,0 +1,13 @@
+/* The plain look of what the design has no frame for: the page for an address that the App does not have.
+   Every rule is under .plain, so that it cannot touch a part that has the designed look. */
+.plain {
+  line-height: 1.5;
+}
+
+/* A whole page in the plain look. */
+main.plain {
+  box-sizing: border-box;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 8px 40px 64px;
+}

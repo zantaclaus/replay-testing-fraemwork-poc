@@ -40,7 +40,7 @@ final class HttpServer(config: AppConfig, service: ReplayService, blocking: Exec
     )
 
   private val api: List[ServerEndpoint[Any, Future]] = List(
-    Endpoints.settings.serverLogic(_ => work(Right(settings(config.productionZone)))),
+    Endpoints.settings.serverLogic(_ => work(Right(settings(config)))),
     Endpoints.images.serverLogic(_ => work(Right(service.images().map(image)))),
     Endpoints.handlers.serverLogic { reference =>
       work(service.handlers(reference).map { case (found, names) => handlers(image = found, names = names) })
@@ -49,14 +49,23 @@ final class HttpServer(config: AppConfig, service: ReplayService, blocking: Exec
       work(
         service
           .start(image = request.image, handler = request.handler, from = request.from, to = request.to)
-          .map(started => replay(replay = started, zone = config.productionZone))
+          .map(started => replay(replay = started, hoursSoFar = None, zone = config.productionZone))
       )
     },
     Endpoints.replays.serverLogic { _ =>
-      work(Right(service.list().map(listed => replay(replay = listed, zone = config.productionZone))))
+      work(
+        Right(
+          service.list().map { row =>
+            replay(replay = row.replay, hoursSoFar = row.hoursSoFar, zone = config.productionZone)
+          }
+        )
+      )
     },
     Endpoints.replay.serverLogic { id =>
       work(service.status(id).map(found => status(status = found, zone = config.productionZone)))
+    },
+    Endpoints.report.serverLogic { id =>
+      work(service.report(id).map(found => report(report = found, id = id)))
     },
     Endpoints.reportPage.serverLogic { id =>
       work(service.reportPage(id).map(page => Files.readString(page, StandardCharsets.UTF_8)))

@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.time.Instant
 import replay.app.model.ImageRef
 import scala.jdk.CollectionConverters._
 import scala.util.Try
@@ -20,6 +21,8 @@ import scala.util.Using
 //     <root>/<any name>/sources/      optional: the source files of the task handlers
 //
 // The digest is computed from the jars, so a rebuilt image gets another digest, as it would in a registry.
+// An image.json can also say when the image was pushed: "pushedAt": "2026-12-02T08:40:00Z".
+// Without it, the image was pushed when its image.json was written.
 final class FolderImageCatalog(root: Path) extends ImageCatalog {
 
   import FolderImageCatalog._
@@ -54,7 +57,7 @@ final class FolderImageCatalog(root: Path) extends ImageCatalog {
       if found.nonEmpty
     } yield Image(
       ref = ImageRef(repository = named.repository, tag = named.tag, digest = digest(found)),
-      pushedAt = Files.getLastModifiedTime(description).toInstant
+      pushedAt = named.pushedAt.getOrElse(Files.getLastModifiedTime(description).toInstant)
     ) -> folder
   }
 
@@ -79,7 +82,8 @@ object FolderImageCatalog {
 
   private final case class Description(
       repository: String,
-      tag: String
+      tag: String,
+      pushedAt: Option[Instant]
   )
 
   private implicit val descriptionDecoder: Decoder[Description] = deriveDecoder

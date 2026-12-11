@@ -1,0 +1,105 @@
+.panel {
+  padding: 24px;
+}
+
+.title {
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* Hours done at the left, runs done at the right. */
+.bars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.barHead {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: var(--ink-label);
+  font-size: 13px;
+}
+
+.numbers {
+  font-variant-numeric: tabular-nums;
+}
+
+.numbers strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.track {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.fill {
+  height: 100%;
+  background: var(--blue);
+}
+
+.sub {
+  margin: 24px 0 10px;
+  color: var(--ink-label);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tile {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.match {
+  color: var(--match-text);
+}
+
+.expected {
+  color: var(--expected);
+}
+
+.mismatch {
+  color: var(--mismatch-text);
+}
+
+.couldnt {
+  color: var(--couldnt-text);
+}
+
+.runs {
+  margin-top: 6px;
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.share {
+  color: var(--ink-label);
+  font-size: 12px;
+}
+
+.note {
+  margin: 10px 0 0;
+  color: var(--ink-label);
+  font-size: 13px;
+}

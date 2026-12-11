@@ -37,5 +37,8 @@ final class ReplayQueue(repository: ReplayRepository, runner: ReplayRunner, cloc
 }
 
 object ReplayQueue {
-  val Interrupted = "The App stopped while this replay was running. Start it again."
+  // How many replays run at the same time. The page of a waiting replay tells it to the user.
+  val Workers = 1
+
+  val Interrupted = "The App stopped while this replay was running."
 }

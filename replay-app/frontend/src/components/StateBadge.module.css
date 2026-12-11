@@ -1,0 +1,87 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* The sign before the word: a ring while the replay waits, a dot once it runs or is done. */
+.sign {
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.queued {
+  background: var(--chip);
+  color: var(--ink-secondary);
+}
+
+.queued .sign {
+  border: 1.5px solid var(--ink-quiet);
+}
+
+.pulling,
+.replaying {
+  background: var(--blue-tint);
+  color: var(--blue-text);
+}
+
+.pulling .sign,
+.replaying .sign {
+  background: var(--blue);
+}
+
+.done {
+  background: var(--chip);
+  color: var(--ink);
+}
+
+.done .sign {
+  background: var(--ink);
+}
+
+.failed {
+  background: var(--failed-fill);
+  color: var(--failed-text);
+}
+
+/* In the header of a replay the pill is a little taller, the sign of a waiting replay is a grey dot,
+   and the dot of a running replay pulses. */
+.header {
+  height: 26px;
+}
+
+.header.queued .sign {
+  border: 0;
+  background: var(--ink-placeholder);
+}
+
+.header.pulling .sign,
+.header.replaying .sign {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* The dot stands still for a reader who asked for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  .header.pulling .sign,
+  .header.replaying .sign {
+    animation: none;
+  }
+}

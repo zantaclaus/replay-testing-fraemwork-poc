@@ -61,11 +61,16 @@ final class ReplayRunner(
   private def steps(replay: Replay): Either[String, VerdictCounts] =
     for {
       files <- imageCatalog.files(replay.image)
-      _ = repository.markPulling(id = replay.id, at = clock.instant())
+      // Counted before the pull, so that the pages can tell the missing hours from the ones that were there.
+      present = frameworkFiles.pulledRuns(handler = replay.handler, hourKeys = replay.window.hourKeys).size
+      _ = repository.markPulling(id = replay.id, at = clock.instant(), hoursPresent = present)
       _ <- step(replay = replay, files = files, mainClass = PullMain, name = PullStep)
       _ = repository.markReplaying(replay.id)
       _ <- step(replay = replay, files = files, mainClass = ReplayMain, name = ReplayStep)
-      report <- frameworkFiles.report(config.reportRoot(replay.id)).toRight("The replay ended, but it wrote no report.")
+      report <- frameworkFiles.report(config.reportRoot(replay.id)).left.map {
+        case ReportProblem.Missing => "The replay ended, but it wrote no report."
+        case ReportProblem.Unreadable(why) => s"The replay ended, but the App cannot read its report. The report $why."
+      }
     } yield report.totals
 
   private def step(replay: Replay, files: ImageFiles, mainClass: String, name: String): Either[String, Unit] = {

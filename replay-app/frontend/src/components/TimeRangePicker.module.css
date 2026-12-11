@@ -1,0 +1,52 @@
+.ends {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.end {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.word {
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.fields {
+  display: flex;
+  gap: 8px;
+}
+
+.date {
+  flex: 1;
+  min-width: 0;
+}
+
+.dateField {
+  width: 100%;
+}
+
+.hourField {
+  width: 104px;
+}
+
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--quiet-fill);
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.noteIcon {
+  flex: none;
+  margin-top: 1px;
+}

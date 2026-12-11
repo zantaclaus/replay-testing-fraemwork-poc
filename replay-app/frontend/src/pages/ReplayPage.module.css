@@ -1,0 +1,23 @@
+.page {
+  box-sizing: border-box;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 20px 40px 64px;
+}
+
+/* One line in a card: the replay is loading, or the App could not give it. */
+.note {
+  margin: 16px 0 0;
+  padding: 20px;
+  color: var(--ink-label);
+  font-size: 14px;
+}
+
+.failure {
+  color: var(--failed-text);
+}
+
+/* The line above the header: the page shows what it knew before the App stopped answering. */
+.stale {
+  margin: 0 0 16px;
+}

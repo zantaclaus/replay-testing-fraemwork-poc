@@ -1,0 +1,65 @@
+.search {
+  position: relative;
+  display: block;
+  margin-bottom: 12px;
+}
+
+.searchIcon {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  color: var(--ink-quiet);
+}
+
+.searchField {
+  width: 100%;
+  padding-left: 36px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* One image: the mark, then the name, the tag, the push time and the short digest. */
+.image {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+}
+
+/* A long name or tag breaks inside its own column, and never runs into the next one. */
+.name,
+.tag,
+.pushed,
+.digest {
+  overflow-wrap: anywhere;
+}
+
+.name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.tag {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.pushed {
+  color: var(--ink-label);
+  font-size: 13px;
+}
+
+.digest {
+  color: var(--ink-label);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.note {
+  padding: 16px;
+}

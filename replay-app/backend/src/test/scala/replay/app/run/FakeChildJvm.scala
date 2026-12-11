@@ -48,16 +48,7 @@ object FakeChildJvm {
   def writeReport(command: ChildCommand, runs: Long, mismatch: Long): Unit =
     argument(command = command, name = "reportRoot").foreach { reportRoot =>
       val folder = Path.of(reportRoot).resolve("20261210-164814-2a25")
-      TestData.write(
-        folder.resolve("report.json"),
-        s"""{"schemaVersion": 3, "session": "20261210-164814-2a25", "agent": "fixture",
-           |"totals": {"runs": $runs, "verdicts": {"match": ${runs - mismatch}, "mismatch": $mismatch}, "errorShare": 0.0},
-           |"groups": [{"verdict": "mismatch", "reasonKind": "difference", "reason": "state /total changed",
-           |  "runs": $mismatch, "share": 0.05, "firstHour": "2026120100", "lastHour": "2026120102",
-           |  "examples": [], "differences": [], "reproduce": "x"}],
-           |"coverage": {"verdict": "no verdict", "why": [], "measured": false, "classes": 0, "lines": 0,
-           |  "coveredLines": 0, "gapCount": 0, "gaps": [], "files": []}}""".stripMargin
-      )
+      TestData.write(folder.resolve("report.json"), TestData.reportJson(runs = runs, mismatch = mismatch))
       TestData.write(folder.resolve("report.html"), "<!doctype html><html><body>the full report</body></html>")
       ()
     }

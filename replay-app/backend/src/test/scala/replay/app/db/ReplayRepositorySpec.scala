@@ -23,7 +23,15 @@ class ReplayRepositorySpec extends AnyWordSpec with Matchers {
       repository.insert(replay)
 
       repository.find("aaaaaaaaaaaa") shouldBe Some(replay)
+      repository.find("aaaaaaaaaaaa").flatMap(_.startedBy) shouldBe Some(TestData.User)
       repository.find("bbbbbbbbbbbb") shouldBe None
+    }
+
+    "read back a replay that has no user" in withRepository { repository =>
+      val replay = TestData.replay(id = "aaaaaaaaaaaa", createdAt = t0).copy(startedBy = None)
+      repository.insert(replay)
+
+      repository.find("aaaaaaaaaaaa") shouldBe Some(replay)
     }
 
     "list the newest replays first, and no more than asked" in withRepository { repository =>
@@ -38,9 +46,11 @@ class ReplayRepositorySpec extends AnyWordSpec with Matchers {
     "follow a replay from queued to done" in withRepository { repository =>
       repository.insert(TestData.replay(id = "aaaaaaaaaaaa", createdAt = t0))
 
-      repository.markPulling(id = "aaaaaaaaaaaa", at = t0.plusSeconds(5))
+      repository.find("aaaaaaaaaaaa").flatMap(_.hoursPresent) shouldBe None
+      repository.markPulling(id = "aaaaaaaaaaaa", at = t0.plusSeconds(5), hoursPresent = 2)
       repository.find("aaaaaaaaaaaa").map(replay => replay.state -> replay.startedAt) shouldBe
         Some(ReplayState.Pulling -> Some(t0.plusSeconds(5)))
+      repository.find("aaaaaaaaaaaa").flatMap(_.hoursPresent) shouldBe Some(2)
 
       repository.markReplaying("aaaaaaaaaaaa")
       repository.find("aaaaaaaaaaaa").map(_.state) shouldBe Some(ReplayState.Replaying)
@@ -51,6 +61,7 @@ class ReplayRepositorySpec extends AnyWordSpec with Matchers {
       done.map(_.state) shouldBe Some(ReplayState.Done)
       done.flatMap(_.totals) shouldBe Some(totals)
       done.flatMap(_.finishedAt) shouldBe Some(t0.plusSeconds(60))
+      done.flatMap(_.hoursPresent) shouldBe Some(2)
     }
 
     "keep the reason of a failed replay, cut to the width of its column" in withRepository { repository =>
@@ -68,7 +79,7 @@ class ReplayRepositorySpec extends AnyWordSpec with Matchers {
       repository.insert(TestData.replay(id = "cccccccccccc", createdAt = t0.plusSeconds(2)))
       repository.insert(TestData.replay(id = "aaaaaaaaaaaa", createdAt = t0))
       repository.insert(TestData.replay(id = "bbbbbbbbbbbb", createdAt = t0.plusSeconds(1)))
-      repository.markPulling(id = "aaaaaaaaaaaa", at = t0.plusSeconds(3))
+      repository.markPulling(id = "aaaaaaaaaaaa", at = t0.plusSeconds(3), hoursPresent = 0)
 
       repository.queued().map(_.id) shouldBe Vector("bbbbbbbbbbbb", "cccccccccccc")
     }
@@ -79,13 +90,30 @@ class ReplayRepositorySpec extends AnyWordSpec with Matchers {
       val third = TestData.replay(id = "cccccccccccc", createdAt = t0.plusSeconds(2))
       Vector(first, second, third).foreach(repository.insert)
 
-      repository.ahead(first) shouldBe 0
-      repository.ahead(third) shouldBe 2
+      repository.ahead(first) shouldBe Ahead(running = 0, waiting = 0)
+      repository.ahead(third) shouldBe Ahead(running = 0, waiting = 2)
 
-      // The first one runs now, the second one is done: only the running one is still ahead of the third.
-      repository.markPulling(id = first.id, at = t0.plusSeconds(3))
-      repository.markDone(id = second.id, totals = VerdictCounts.empty, at = t0.plusSeconds(4))
-      repository.ahead(third) shouldBe 1
+      // The first one runs now: it is ahead of the third as a running replay, and the second one still waits.
+      repository.markPulling(id = first.id, at = t0.plusSeconds(3), hoursPresent = 0)
+      repository.ahead(third) shouldBe Ahead(running = 1, waiting = 1)
+      repository.markReplaying(first.id)
+      repository.ahead(third) shouldBe Ahead(running = 1, waiting = 1)
+
+      // The first one failed and the second one is done: nothing is ahead of the third any more.
+      repository.markFailed(id = first.id, failure = "it failed", at = t0.plusSeconds(4))
+      repository.markDone(id = second.id, totals = VerdictCounts.empty, at = t0.plusSeconds(5))
+      repository.ahead(third) shouldBe Ahead(running = 0, waiting = 0)
+    }
+
+    "not count a replay that was asked later" in withRepository { repository =>
+      val first = TestData.replay(id = "aaaaaaaaaaaa", createdAt = t0)
+      val second = TestData.replay(id = "bbbbbbbbbbbb", createdAt = t0.plusSeconds(1))
+      Vector(first, second).foreach(repository.insert)
+
+      repository.ahead(first) shouldBe Ahead(running = 0, waiting = 0)
+      // A replay that runs is ahead of every waiting one, whenever it was asked.
+      repository.markPulling(id = second.id, at = t0.plusSeconds(2), hoursPresent = 0)
+      repository.ahead(first) shouldBe Ahead(running = 1, waiting = 0)
     }
 
     "order two replays of the same millisecond by their id" in withRepository { repository =>
@@ -94,16 +122,16 @@ class ReplayRepositorySpec extends AnyWordSpec with Matchers {
       Vector(two, one).foreach(repository.insert)
 
       repository.queued().map(_.id) shouldBe Vector("aaaaaaaaaaaa", "bbbbbbbbbbbb")
-      repository.ahead(one) shouldBe 0
-      repository.ahead(two) shouldBe 1
+      repository.ahead(one) shouldBe Ahead(running = 0, waiting = 0)
+      repository.ahead(two) shouldBe Ahead(running = 0, waiting = 1)
     }
 
     "fail the replays that were running, and leave the others alone" in withRepository { repository =>
       Vector("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc", "dddddddddddd").zipWithIndex.foreach { case (id, index) =>
         repository.insert(TestData.replay(id = id, createdAt = t0.plusSeconds(index.toLong)))
       }
-      repository.markPulling(id = "aaaaaaaaaaaa", at = t0)
-      repository.markPulling(id = "bbbbbbbbbbbb", at = t0)
+      repository.markPulling(id = "aaaaaaaaaaaa", at = t0, hoursPresent = 0)
+      repository.markPulling(id = "bbbbbbbbbbbb", at = t0, hoursPresent = 0)
       repository.markReplaying("bbbbbbbbbbbb")
       repository.markDone(id = "cccccccccccc", totals = VerdictCounts.empty, at = t0)
 

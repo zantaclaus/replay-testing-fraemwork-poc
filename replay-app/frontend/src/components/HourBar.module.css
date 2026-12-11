@@ -1,0 +1,22 @@
+.bar {
+  display: flex;
+  gap: 3px;
+}
+
+.segment {
+  flex: 1;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.done {
+  background: var(--blue);
+}
+
+.current {
+  background: var(--blue-light);
+}
+
+.rest {
+  background: var(--border);
+}

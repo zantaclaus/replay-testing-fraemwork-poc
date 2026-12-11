@@ -6,6 +6,7 @@ import io.circe.parser.decode
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import replay.app.model.VerdictCounts
 import scala.jdk.CollectionConverters._
 import scala.util.Try
@@ -19,35 +20,26 @@ final case class HourProgress(
     counts: VerdictCounts
 )
 
-// One reason why runs are not a Match, from the report of the framework.
-final case class ReportGroup(
-    verdict: String,
-    reasonKind: String,
-    reason: String,
+// How one hour came into the store: its runs, and how long its pull took and when it ended, where the store says so.
+final case class PulledHour(
     runs: Long,
-    share: Double,
-    firstHour: String,
-    lastHour: String
+    syncMs: Option[Long],
+    createdAt: Option[Instant]
 )
 
-final case class ReportCoverage(
-    verdict: String,
-    why: Vector[String],
-    measured: Boolean,
-    lines: Int,
-    coveredLines: Int
-)
+// Why the App has no report to show.
+sealed abstract class ReportProblem
 
-// The part of a report that the App shows itself. The full report is the page that the framework wrote.
-final case class ReportSummary(
-    session: String,
-    totals: VerdictCounts,
-    groups: Vector[ReportGroup],
-    coverage: ReportCoverage
-)
+object ReportProblem {
+  // The framework wrote no report under the folder.
+  case object Missing extends ReportProblem
+  // There is a report, and the App cannot read it. `why` ends the sentence "The report ...".
+  final case class Unreadable(why: String) extends ReportProblem
+}
 
 // What the App reads of the files that the framework writes under its data root and its report folder.
-// It reads counts, hour keys and fixed words only, never a recorded run.
+// Under the data root it reads counts, hour keys and fixed words only, never a recorded run. Of a report it reads
+// what the framework wrote for a reader: see FrameworkReport.
 // The layout is the one of docs/2-architecture.md, section 2.5:
 //
 //     <dataRoot>/store/<task handler>/<yyyyMMdd>/<HH>/manifest.json       an hour that is pulled
@@ -59,13 +51,23 @@ final class FrameworkFiles(dataRoot: Path) {
 
   import FrameworkFiles._
 
-  // The runs of every one of these hours that is in the store already.
-  def pulledRuns(handler: String, hourKeys: Vector[String]): Map[String, Long] =
+  // Every one of these hours that is in the store already.
+  def pulled(handler: String, hourKeys: Vector[String]): Map[String, PulledHour] =
     hourKeys.flatMap { key =>
       val (day, hour) = key.splitAt(DayLength)
       val manifest = dataRoot.resolve("store").resolve(handler).resolve(day).resolve(hour).resolve("manifest.json")
-      read[Manifest](manifest).map(pack => key -> pack.runs)
+      read[Manifest](manifest).map { pack =>
+        key -> PulledHour(
+          runs = pack.runs,
+          syncMs = pack.syncMs,
+          createdAt = pack.createdAt.flatMap(text => Try(Instant.parse(text)).toOption)
+        )
+      }
     }.toMap
+
+  // The runs of every one of these hours that is in the store already.
+  def pulledRuns(handler: String, hourKeys: Vector[String]): Map[String, Long] =
+    pulled(handler = handler, hourKeys = hourKeys).map { case (key, hour) => key -> hour.runs }
 
   // The session of the framework that writes its report under this folder. The newest sessions are tried first.
   def sessionOf(reportRoot: Path): Option[String] = {
@@ -104,14 +106,22 @@ final class FrameworkFiles(dataRoot: Path) {
       }
     }
 
-  def report(reportRoot: Path): Option[ReportSummary] =
-    reportFolder(reportRoot).flatMap(folder => read[Report](folder.resolve("report.json"))).map { report =>
-      ReportSummary(
-        session = report.session,
-        totals = VerdictCounts.of(runs = report.totals.runs, verdicts = report.totals.verdicts),
-        groups = report.groups,
-        coverage = report.coverage
-      )
+  // Whether a session started to replay one of these hours. A worker writes its progress file from its first
+  // moment, and an hour that ended has its summary. Before the first worker, the session has neither.
+  def replayStarted(session: String, hourKeys: Vector[String]): Boolean =
+    hourKeys.exists { key =>
+      val unit = dataRoot.resolve("sessions").resolve(session).resolve("units").resolve(key)
+      Files.isRegularFile(unit.resolve("unit.json")) || Files.isRegularFile(unit.resolve("replay-progress.json"))
+    }
+
+  // The report of a replay. A replay that the framework ended well always has one.
+  def report(reportRoot: Path): Either[ReportProblem, FrameworkReport] =
+    reportFolder(reportRoot).toRight[ReportProblem](ReportProblem.Missing).flatMap { folder =>
+      Try(Files.readString(folder.resolve("report.json"), StandardCharsets.UTF_8)).toEither.left
+        .map(_ => "cannot be opened")
+        .flatMap(FrameworkReport.parse)
+        .left
+        .map(ReportProblem.Unreadable(_))
     }
 
   // The page that the framework wrote. It needs no network and shows values of allowed fields only.
@@ -136,24 +146,13 @@ object FrameworkFiles {
   private val DayLength = 8
 
   // Only the fields that the App uses. The framework writes more.
-  private final case class Manifest(runs: Long)
+  private final case class Manifest(runs: Long, syncMs: Option[Long], createdAt: Option[String])
   private final case class Session(options: Map[String, String])
   private final case class UnitSummary(runs: Long, verdicts: Map[String, Long])
   private final case class UnitProgress(runsDone: Long)
-  private final case class Totals(runs: Long, verdicts: Map[String, Long])
-  private final case class Report(
-      session: String,
-      totals: Totals,
-      groups: Vector[ReportGroup],
-      coverage: ReportCoverage
-  )
 
   private implicit val manifestDecoder: Decoder[Manifest] = deriveDecoder
   private implicit val sessionDecoder: Decoder[Session] = deriveDecoder
   private implicit val unitSummaryDecoder: Decoder[UnitSummary] = deriveDecoder
   private implicit val unitProgressDecoder: Decoder[UnitProgress] = deriveDecoder
-  private implicit val totalsDecoder: Decoder[Totals] = deriveDecoder
-  private implicit val groupDecoder: Decoder[ReportGroup] = deriveDecoder
-  private implicit val coverageDecoder: Decoder[ReportCoverage] = deriveDecoder
-  private implicit val reportDecoder: Decoder[Report] = deriveDecoder
 }

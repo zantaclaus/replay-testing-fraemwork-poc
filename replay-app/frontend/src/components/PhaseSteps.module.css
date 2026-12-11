@@ -1,0 +1,71 @@
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* The circle before the word. Its number is white, so it shows only where the circle is filled. */
+.mark {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 10px;
+}
+
+.passed {
+  color: var(--ink);
+}
+
+.passed .mark {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+
+.current {
+  background: var(--blue-tint);
+  color: var(--blue-text);
+}
+
+.current .mark {
+  border-color: var(--blue);
+  background: var(--blue);
+}
+
+.ahead {
+  color: var(--ink-label);
+}
+
+.ahead .mark {
+  border-color: var(--ink-placeholder);
+}
+
+.next {
+  color: var(--ink-placeholder);
+}

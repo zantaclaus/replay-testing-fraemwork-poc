@@ -1,0 +1,199 @@
+/* The view takes the room that the lists leave. Its lines never make the page wider: they scroll inside it. */
+.view {
+  flex: 999 1 560px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.path {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.steps {
+  display: flex;
+  gap: 8px;
+}
+
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.step:focus-visible {
+  outline-offset: 1px;
+}
+
+/* The report has no gap to step to. */
+.step:disabled {
+  color: var(--ink-placeholder);
+  cursor: default;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--row-line);
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.sign {
+  font-weight: 600;
+}
+
+.sign.covered {
+  color: var(--match-text);
+}
+
+.sign.partlyRun {
+  color: var(--couldnt-text);
+}
+
+.sign.neverRun {
+  color: var(--mismatch-text);
+}
+
+.noMark {
+  color: var(--ink-label);
+}
+
+/* The lines of the file, with 6px of free room above them and under them.
+   The ring of the keyboard is layered over the lines. `isolation` keeps that layer inside this box. */
+.code {
+  position: relative;
+  isolation: isolate;
+  padding: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 24px;
+}
+
+/* The window on the lines: thirty lines of 24px, and fewer in a low window, so that the whole view fits in it.
+   A longer file scrolls in it, and so does a line that is wider than it. */
+.pane {
+  max-height: min(720px, max(240px, 100vh - 132px));
+  overflow: auto;
+}
+
+/* The ring of the keyboard is drawn over the lines, inside the card: the card cuts off what is outside it. */
+.pane:focus-visible {
+  outline: none;
+}
+
+.code:has(.pane:focus-visible)::after {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 2px solid var(--blue);
+  border-radius: 0 0 11px 11px;
+  content: '';
+  pointer-events: none;
+}
+
+/* Every line is as wide as the longest one, so that its colour does not end where the window ends. */
+.lines {
+  width: max-content;
+  min-width: 100%;
+}
+
+.line {
+  display: flex;
+}
+
+.line.covered {
+  background: var(--line-covered);
+}
+
+.line.partlyRun {
+  background: var(--line-partly);
+}
+
+.line.neverRun {
+  background: var(--line-never);
+}
+
+/* The line of the picked gap. */
+.current {
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+
+.number {
+  flex: none;
+  width: 48px;
+  padding-right: 10px;
+  color: var(--ink-quiet);
+  text-align: right;
+}
+
+.current .number {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.mark {
+  flex: none;
+  width: 20px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.covered .mark {
+  color: var(--match-text);
+}
+
+.partlyRun .mark {
+  color: var(--couldnt-text);
+}
+
+.neverRun .mark {
+  color: var(--mismatch-text);
+}
+
+.text {
+  padding-right: 24px;
+  white-space: pre;
+}
+
+/* In place of the lines: the report does not hold the file, or not its text. */
+.none {
+  margin: 0;
+  padding: 16px;
+  color: var(--ink-label);
+  font-size: 13px;
+}
+
+.none p {
+  margin: 0 0 6px;
+}
+
+.none p:last-child {
+  margin-bottom: 0;
+}

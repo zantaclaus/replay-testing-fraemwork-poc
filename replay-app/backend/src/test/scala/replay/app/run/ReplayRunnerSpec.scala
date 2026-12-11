@@ -88,6 +88,29 @@ class ReplayRunnerSpec extends AnyWordSpec with Matchers {
       }
     }
 
+    "save how many hours were in the App before the pull, and not the ones that the pull adds" in {
+      def manifest(dataRoot: Path, hour: String): Path =
+        TestData.write(dataRoot.resolve(s"store/fixture/20261201/$hour/manifest.json"), """{"runs": 5}""")
+      withFixture(_ =>
+        new FakeChildJvm(onRun = { command =>
+          // The pull adds the two hours that were missing.
+          if (command.mainClass == FakeChildJvm.PullMain)
+            FakeChildJvm.argument(command = command, name = "dataRoot").foreach { dataRoot =>
+              Vector("01", "02").foreach(hour => manifest(dataRoot = Path.of(dataRoot), hour = hour))
+            }
+          else FakeChildJvm.writeReport(command = command, runs = 15, mismatch = 0)
+          0
+        })
+      ) { (fixture, _) =>
+        manifest(dataRoot = fixture.config.dataRoot, hour = "00")
+
+        fixture.runner.run(Id)
+
+        fixture.saved.state shouldBe ReplayState.Done
+        fixture.saved.hoursPresent shouldBe Some(1)
+      }
+    }
+
     "give both steps the jars of the framework and of the image, and what the replay asks for" in
       withFixture(_ =>
         new FakeChildJvm(onRun = { command => FakeChildJvm.writeReport(command = command, runs = 10, mismatch = 0); 0 })
@@ -167,6 +190,28 @@ class ReplayRunnerSpec extends AnyWordSpec with Matchers {
       fixture.saved.state shouldBe ReplayState.Failed
       fixture.saved.failure shouldBe Some("The replay ended, but it wrote no report.")
     }
+
+    "fail when it cannot read the report of the replay step" in
+      withFixture { _ =>
+        new FakeChildJvm(onRun = { command =>
+          if (command.mainClass == FakeChildJvm.ReplayMain)
+            FakeChildJvm.argument(command = command, name = "reportRoot").foreach { reportRoot =>
+              TestData.write(
+                Path.of(reportRoot).resolve("20261210-164814-2a25/report.json"),
+                """{"schemaVersion": 9}"""
+              )
+            }
+          0
+        })
+      } { (fixture, _) =>
+        fixture.runner.run(Id)
+
+        fixture.saved.state shouldBe ReplayState.Failed
+        fixture.saved.failure shouldBe Some(
+          "The replay ended, but the App cannot read its report. " +
+            "The report has the schema version 9, and the App reads version 3."
+        )
+      }
 
     "fail without starting anything when the image changed since the replay was asked for" in
       withFixture(_ => new FakeChildJvm()) { (fixture, childJvm) =>

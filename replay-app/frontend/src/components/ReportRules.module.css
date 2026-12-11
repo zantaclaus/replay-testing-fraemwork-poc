@@ -1,0 +1,23 @@
+.note {
+  margin: 0 0 12px;
+  color: var(--ink-label);
+  font-size: 13px;
+}
+
+/* On a narrow page the table scrolls sideways inside its card. The keyboard can reach the card then,
+   to scroll it with the arrow keys. It gets the same ring as every other stop of the keyboard. */
+.table {
+  overflow-x: auto;
+}
+
+.table:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.none {
+  margin: 0;
+  padding: 20px;
+  color: var(--ink-label);
+  font-size: 14px;
+}

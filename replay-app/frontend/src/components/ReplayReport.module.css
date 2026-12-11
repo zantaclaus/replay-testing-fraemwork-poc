@@ -1,0 +1,11 @@
+/* One line in a card: the report is loading, the App could not give it, or the App does not show the tab yet. */
+.note {
+  margin: 0;
+  padding: 20px;
+  color: var(--ink-label);
+  font-size: 14px;
+}
+
+.failure {
+  color: var(--failed-text);
+}

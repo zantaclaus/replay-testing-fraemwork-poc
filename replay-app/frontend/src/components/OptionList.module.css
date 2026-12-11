@@ -1,0 +1,22 @@
+/* The list scrolls when it is long. Its padding is the room for the ring of an option, and its margin takes the
+   same room back, so that the options stand where they would stand without it.
+   An option measures its place from the list, so the list is positioned. */
+.list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: -3px;
+  padding: 3px;
+  overflow-y: auto;
+}
+
+.option {
+  flex: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.option:focus-visible {
+  outline-offset: 1px;
+}

@@ -11,16 +11,23 @@ import replay.app.model.ReplayWindow
 import replay.app.model.VerdictCounts
 import scala.util.Using
 
+// The replays that will run before one that waits: those that run now, and those that wait and were asked earlier.
+final case class Ahead(
+    running: Int,
+    waiting: Int
+)
+
 // The table of replays. Every method is one statement.
 final class ReplayRepository(database: Database) {
 
   private val Columns =
-    "id, image_repository, image_tag, image_digest, handler, from_hour, to_hour, state, failure, " +
-      "created_at_ms, started_at_ms, finished_at_ms, runs, runs_match, runs_expected, runs_mismatch, runs_couldnt"
+    "id, image_repository, image_tag, image_digest, handler, from_hour, to_hour, state, failure, started_by, " +
+      "created_at_ms, started_at_ms, finished_at_ms, hours_present, " +
+      "runs, runs_match, runs_expected, runs_mismatch, runs_couldnt"
 
   def insert(replay: Replay): Unit =
     update(
-      s"insert into replays ($Columns) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      s"insert into replays ($Columns) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       replay.id,
       replay.image.repository,
       replay.image.tag,
@@ -30,9 +37,11 @@ final class ReplayRepository(database: Database) {
       replay.window.toKey,
       replay.state.name,
       replay.failure,
+      replay.startedBy,
       replay.createdAt.toEpochMilli,
       replay.startedAt.map(_.toEpochMilli),
       replay.finishedAt.map(_.toEpochMilli),
+      replay.hoursPresent,
       replay.totals.map(_.runs),
       replay.totals.map(_.matched),
       replay.totals.map(_.expected),
@@ -54,13 +63,13 @@ final class ReplayRepository(database: Database) {
       ReplayState.Queued.name
     )
 
-  // How many replays will run before this one: those that run now, and those that wait and were asked earlier.
-  def ahead(replay: Replay): Int =
+  // How many replays will run before this one. Both counts come from one statement, so they fit each other.
+  def ahead(replay: Replay): Ahead =
     database.withConnection { connection =>
       Using.resource(
         connection.prepareStatement(
-          "select count(*) from replays where state in (?, ?) or (state = ? and (created_at_ms < ? or " +
-            "(created_at_ms = ? and id < ?)))"
+          "select state, count(*) from replays where state in (?, ?) or (state = ? and (created_at_ms < ? or " +
+            "(created_at_ms = ? and id < ?))) group by state"
         )
       ) { statement =>
         bind(
@@ -75,17 +84,23 @@ final class ReplayRepository(database: Database) {
           )
         )
         Using.resource(statement.executeQuery()) { rows =>
-          rows.next()
-          rows.getInt(1)
+          val counts =
+            Iterator.continually(rows).takeWhile(_.next()).map(row => row.getString(1) -> row.getInt(2)).toMap
+          Ahead(
+            running = counts.getOrElse(ReplayState.Pulling.name, 0) + counts.getOrElse(ReplayState.Replaying.name, 0),
+            waiting = counts.getOrElse(ReplayState.Queued.name, 0)
+          )
         }
       }
     }
 
-  def markPulling(id: String, at: Instant): Unit =
+  // `hoursPresent`: how many hours of the time range are in the App already, before this pull.
+  def markPulling(id: String, at: Instant, hoursPresent: Int): Unit =
     update(
-      "update replays set state = ?, started_at_ms = ? where id = ?",
+      "update replays set state = ?, started_at_ms = ?, hours_present = ? where id = ?",
       ReplayState.Pulling.name,
       at.toEpochMilli,
+      hoursPresent,
       id
     )
 
@@ -170,9 +185,11 @@ final class ReplayRepository(database: Database) {
       state =
         ReplayState.parse(rows.getString("state")).fold(problem => throw new IllegalStateException(problem), identity),
       failure = Option(rows.getString("failure")),
+      startedBy = Option(rows.getString("started_by")),
       createdAt = Instant.ofEpochMilli(rows.getLong("created_at_ms")),
       startedAt = optionalLong(rows, "started_at_ms").map(Instant.ofEpochMilli),
       finishedAt = optionalLong(rows, "finished_at_ms").map(Instant.ofEpochMilli),
+      hoursPresent = optionalLong(rows, "hours_present").map(_.toInt),
       totals = optionalLong(rows, "runs").map { runs =>
         VerdictCounts(
           runs = runs,

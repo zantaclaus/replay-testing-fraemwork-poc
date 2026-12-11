@@ -1,6 +1,8 @@
 package replay.app.run
 
+import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import replay.app.TestData
@@ -40,6 +42,31 @@ class FrameworkFilesSpec extends AnyWordSpec with Matchers {
       manifest(dataRoot = dataRoot, day = "20261201", hour = "00", runs = 636)
 
       new FrameworkFiles(dataRoot).pulledRuns(handler = "other", hourKeys = Vector("2026120100")) shouldBe Map.empty
+    }
+  }
+
+  "FrameworkFiles.pulled" should {
+    "tell how long the pull of an hour took and when it ended" in TestData.withFolder { dataRoot =>
+      manifest(dataRoot = dataRoot, day = "20261201", hour = "00", runs = 636)
+
+      new FrameworkFiles(dataRoot).pulled(handler = "fixture", hourKeys = Vector("2026120100", "2026120101")) shouldBe
+        Map(
+          "2026120100" -> PulledHour(
+            runs = 636,
+            syncMs = Some(12L),
+            createdAt = Some(Instant.parse("2026-12-10T16:48:05Z"))
+          )
+        )
+    }
+
+    "still tell the runs of an hour whose pull the store does not describe" in TestData.withFolder { dataRoot =>
+      TestData.write(
+        dataRoot.resolve("store/fixture/20261201/00/manifest.json"),
+        """{"runs": 9, "createdAt": "soon"}"""
+      )
+
+      new FrameworkFiles(dataRoot).pulled(handler = "fixture", hourKeys = Vector("2026120100")) shouldBe
+        Map("2026120100" -> PulledHour(runs = 9, syncMs = None, createdAt = None))
     }
   }
 
@@ -92,54 +119,83 @@ class FrameworkFilesSpec extends AnyWordSpec with Matchers {
     }
   }
 
+  "FrameworkFiles.replayStarted" should {
+    val hourKeys = Vector("2026120100", "2026120101", "2026120102")
+
+    "say no for a session that started no hour" in TestData.withFolder { dataRoot =>
+      val session = dataRoot.resolve("sessions").resolve("20261210-164814-2a25")
+      TestData.write(session.resolve("session.json"), """{"options": {}}""")
+      // The log of the pull step of an hour is no sign of a replay.
+      TestData.write(session.resolve("units").resolve("2026120100").resolve("sync.log"), "pulled")
+      val files = new FrameworkFiles(dataRoot)
+
+      files.replayStarted(session = "20261210-164814-2a25", hourKeys = hourKeys) shouldBe false
+      files.replayStarted(session = "20261210-170105-97a2", hourKeys = hourKeys) shouldBe false
+    }
+
+    "say yes once a worker has written its progress, even with no run replayed yet" in TestData.withFolder {
+      dataRoot =>
+        val units = dataRoot.resolve("sessions").resolve("20261210-164814-2a25").resolve("units")
+        TestData.write(
+          units.resolve("2026120101").resolve("replay-progress.json"),
+          """{"step": "replay", "hour": "2026120101", "pid": 1699, "at": 1796921296632, "phase": "starting",
+            |"runsTotal": 569, "runsDone": 0, "bytesDone": 0, "rows": 0, "bytes": 0}""".stripMargin
+        )
+
+        new FrameworkFiles(dataRoot).replayStarted(session = "20261210-164814-2a25", hourKeys = hourKeys) shouldBe true
+    }
+
+    "say yes once an hour has ended" in TestData.withFolder { dataRoot =>
+      val units = dataRoot.resolve("sessions").resolve("20261210-164814-2a25").resolve("units")
+      TestData.write(units.resolve("2026120102").resolve("unit.json"), """{"runs": 600, "verdicts": {"match": 600}}""")
+      val files = new FrameworkFiles(dataRoot)
+
+      files.replayStarted(session = "20261210-164814-2a25", hourKeys = hourKeys) shouldBe true
+      // Only the hours that are asked for count.
+      files.replayStarted(session = "20261210-164814-2a25", hourKeys = Vector("2026120100")) shouldBe false
+    }
+  }
+
   "FrameworkFiles.report" should {
-    "read the totals, the groups and the coverage of a report" in TestData.withFolder { home =>
+    "read the report of a replay, and tell where its page is" in TestData.withFolder { home =>
       val reportRoot = home.resolve("report")
-      TestData.write(
-        reportRoot.resolve("20261210-164814-2a25").resolve("report.json"),
-        """{"schemaVersion": 3, "session": "20261210-164814-2a25", "agent": "fixture",
-          |"totals": {"runs": 2904, "verdicts": {"match": 2613, "mismatch": 151, "couldnt": 140}, "errorShare": 0.0},
-          |"groups": [{"verdict": "mismatch", "reasonKind": "difference", "reason": "state /total changed",
-          |  "runs": 151, "share": 0.052, "firstHour": "2026120100", "lastHour": "2026120105",
-          |  "examples": [{"hour": "2026120100", "runId": "r-2026120100-000005"}], "differences": [], "reproduce": "x"}],
-          |"coverage": {"verdict": "no verdict", "why": ["the window is 0 full days, at least 3 are needed"],
-          |  "measured": true, "classes": 3, "lines": 16, "coveredLines": 13, "gapCount": 3, "gaps": [], "files": []}}""".stripMargin
-      )
+      val text = TestData.reportJson(runs = 2904, mismatch = 151)
+      TestData.write(reportRoot.resolve("20261210-164814-2a25").resolve("report.json"), text)
       TestData.write(reportRoot.resolve("20261210-164814-2a25").resolve("report.html"), "<html></html>")
       val files = new FrameworkFiles(home.resolve("data"))
 
-      files.report(reportRoot) shouldBe Some(
-        ReportSummary(
-          session = "20261210-164814-2a25",
-          totals = VerdictCounts(runs = 2904, matched = 2613, expected = 0, mismatch = 151, couldnt = 140),
-          groups = Vector(
-            ReportGroup(
-              verdict = "mismatch",
-              reasonKind = "difference",
-              reason = "state /total changed",
-              runs = 151,
-              share = 0.052,
-              firstHour = "2026120100",
-              lastHour = "2026120105"
-            )
-          ),
-          coverage = ReportCoverage(
-            verdict = "no verdict",
-            why = Vector("the window is 0 full days, at least 3 are needed"),
-            measured = true,
-            lines = 16,
-            coveredLines = 13
-          )
-        )
-      )
+      files.report(reportRoot) shouldBe FrameworkReport.parse(text)
+      files.report(reportRoot).map(_.totals) shouldBe
+        Right(VerdictCounts(runs = 2904, matched = 2753, expected = 0, mismatch = 151, couldnt = 0))
       files.reportPage(reportRoot) shouldBe Some(reportRoot.resolve("20261210-164814-2a25").resolve("report.html"))
     }
 
     "have nothing to tell before the report is written" in TestData.withFolder { home =>
       val files = new FrameworkFiles(home.resolve("data"))
 
-      files.report(home.resolve("report")) shouldBe None
+      files.report(home.resolve("report")) shouldBe Left(ReportProblem.Missing)
       files.reportPage(home.resolve("report")) shouldBe None
+    }
+
+    "say why it cannot read a report" in TestData.withFolder { home =>
+      val reportRoot = home.resolve("report")
+      TestData.write(
+        reportRoot.resolve("20261210-164814-2a25").resolve("report.json"),
+        TestData.reportJson(runs = 2904, mismatch = 151).replace("\"schemaVersion\": 3", "\"schemaVersion\": 2")
+      )
+
+      new FrameworkFiles(home.resolve("data")).report(reportRoot) shouldBe
+        Left(ReportProblem.Unreadable("has the schema version 2, and the App reads version 3"))
+    }
+
+    "say so when the file of a report is there and is not text" in TestData.withFolder { home =>
+      val reportRoot = home.resolve("report")
+      val file = TestData.write(reportRoot.resolve("20261210-164814-2a25").resolve("report.json"), "")
+      // These bytes are not UTF-8.
+      Files.write(file, Array(0xff.toByte, 0xfe.toByte, 0x00.toByte))
+
+      new FrameworkFiles(home.resolve("data")).report(reportRoot) shouldBe
+        Left(ReportProblem.Unreadable("cannot be opened"))
     }
   }
 }

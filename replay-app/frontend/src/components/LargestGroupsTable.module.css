@@ -1,0 +1,103 @@
+.card {
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 18px 20px 10px;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.groups {
+  width: 100%;
+  overflow: clip;
+  border-spacing: 0;
+  border-collapse: separate;
+}
+
+.groups th {
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  color: var(--ink-label);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+
+/* A long reason breaks inside its own column. */
+.groups td {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--row-line);
+  font-size: 14px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.groups tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.reason {
+  width: 46%;
+}
+
+.verdict {
+  width: 28%;
+}
+
+.runs {
+  width: 12%;
+}
+
+.share {
+  width: 14%;
+}
+
+.groups .number {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* A number and a verdict stay on one line. On a narrow page the reason gives up its room first,
+   and then the table scrolls sideways. */
+.groups td.number,
+.groups td.verdictCell {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.kind {
+  color: var(--ink-label);
+  font-size: 12px;
+}
+
+/* On a narrow page the columns stand closer together, so that the reason keeps some room. */
+@media (max-width: 840px) {
+  .groups th,
+  .groups td {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  .groups th:first-child,
+  .groups td:first-child {
+    padding-left: 20px;
+  }
+
+  .groups th:last-child,
+  .groups td:last-child {
+    padding-right: 20px;
+  }
+}
+
+.none {
+  margin: 0;
+  padding: 6px 20px 20px;
+  color: var(--ink-label);
+  font-size: 14px;
+}

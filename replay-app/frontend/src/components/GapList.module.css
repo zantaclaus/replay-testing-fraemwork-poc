@@ -1,0 +1,91 @@
+.card {
+  padding: 14px;
+}
+
+.title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.count {
+  color: var(--ink-label);
+  font-weight: 500;
+}
+
+/* About eight gaps show. A longer list scrolls. */
+.gaps {
+  max-height: 426px;
+}
+
+.gap {
+  padding: 8px 10px;
+}
+
+.gap:hover {
+  background: var(--quiet-fill);
+}
+
+/* The gap that the source shows. */
+.picked,
+.picked:hover {
+  background: var(--blue-tint);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--ink-placeholder);
+}
+
+.dot.neverRun {
+  background: var(--mismatch);
+}
+
+.dot.partlyRun {
+  background: var(--couldnt);
+}
+
+/* The name of the file and the line stay in one piece, and the kind next to them breaks between its words.
+   Only a name that is longer than the list breaks. 61px is the room that the dot, the two gaps and
+   the longest word of a kind need. */
+.label {
+  flex: none;
+  max-width: calc(100% - 61px);
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}
+
+.kind {
+  color: var(--ink-label);
+}
+
+.className {
+  display: block;
+  margin: 2px 0 0 16px;
+  overflow-wrap: anywhere;
+  color: var(--ink-label);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.none {
+  margin: 0;
+  color: var(--ink-label);
+  font-size: 13px;
+}
+
+.note {
+  margin: 10px 0 0;
+  color: var(--ink-label);
+  font-size: 12px;
+}

@@ -1,5 +1,6 @@
 package replay.app
 
+import io.circe.DecodingFailure
 import io.circe.Json
 import io.circe.parser.parse
 import java.net.URI
@@ -18,7 +19,7 @@ import org.scalatest.time.Span
 import org.scalatest.wordspec.AnyWordSpec
 import replay.app.config.AppConfig
 
-// The whole App with nothing replaced: a real replay of the demo image, started and followed over HTTP.
+// The whole App with nothing replaced: a real replay of a demo image, started and followed over HTTP.
 // The framework runs in child JVMs, and the recorded runs are made up by its stand-in warehouse.
 // Gradle builds the two folders that this needs, and names them in system properties (see build.gradle.kts).
 class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
@@ -47,7 +48,7 @@ class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
     parse(response.body()).fold(problem => fail(s"not JSON: ${response.body()} ($problem)"), identity)
 
   "The Replay App" should {
-    "replay a task handler of the demo image from Start to the report" in TestData.withFolder { home =>
+    "replay a task handler of a demo image from Start to the report" in TestData.withFolder { home =>
       val config = AppConfig(
         host = "127.0.0.1",
         port = 0,
@@ -55,6 +56,7 @@ class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
         imagesRoot = folderOf("replayApp.imagesRoot"),
         runtimeLib = folderOf("replayApp.runtimeLib"),
         staticDir = None,
+        userName = TestData.User,
         databaseUrl = s"jdbc:h2:file:${home.resolve("db").resolve("replay-app")}",
         productionZone = ZoneId.of("UTC"),
         heapMb = 512,
@@ -63,13 +65,27 @@ class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
       )
       val app = ReplayApp.start(config = config, environment = Map.empty).fold(problem => fail(problem), identity)
       try {
+        // The three demo images, the newest first. The two builds of the task service have a digest each.
+        val images = json(get(app.port, "/api/images")).asArray.getOrElse(Vector.empty)
+        images.map(_.hcursor.get[String]("reference")) shouldBe Vector(
+          Right("demo/task-service:demo-2"),
+          Right("demo/notify-service:demo-1"),
+          Right("demo/task-service:demo-1")
+        )
+        images.map(_.hcursor.get[String]("pushedAt")) shouldBe Vector(
+          Right("2026-12-09T14:05:00Z"),
+          Right("2026-12-05T11:20:00Z"),
+          Right("2026-12-02T08:40:00Z")
+        )
+        images.map(_.hcursor.get[String]("digest")).distinct.size shouldBe 3
+
         // The App finds the task handler by itself: it is the adapter in the jar of the image.
-        val image = json(get(app.port, "/api/images")).hcursor.downArray.get[String]("reference")
-        image shouldBe Right("demo/task-service:demo-1")
-        json(get(app.port, "/api/handlers?image=demo/task-service:demo-1")).hcursor.get[Vector[String]](
-          "handlers"
-        ) shouldBe
-          Right(Vector("fixture"))
+        // The image of the notify service holds no adapter, so it has no task handler.
+        def handlers(image: String): Either[DecodingFailure, Vector[String]] =
+          json(get(app.port, s"/api/handlers?image=$image")).hcursor.get[Vector[String]]("handlers")
+        handlers("demo/task-service:demo-1") shouldBe Right(Vector("fixture"))
+        handlers("demo/task-service:demo-2") shouldBe Right(Vector("fixture"))
+        handlers("demo/notify-service:demo-1") shouldBe Right(Vector.empty)
 
         val started = client.send(
           HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:${app.port}/api/replays"))
@@ -107,21 +123,43 @@ class ReplayAppEndToEndSpec extends AnyWordSpec with Matchers with Eventually {
         verdicts.sum shouldBe runs
         verdicts.head should be > 0L
 
-        // The groups of the report cover exactly the runs that are not a Match.
-        val groups = done.hcursor.downField("report").get[Vector[Json]]("groups").getOrElse(Vector.empty)
+        // The report is the one that the framework wrote, read by the App. Its groups cover exactly the runs
+        // that are not a Match, and each group names runs and tells what differs or why a run was left out.
+        val reportAnswer = get(app.port, s"/api/replays/$id/report")
+        withClue(reportAnswer.body().take(300)) {
+          reportAnswer.statusCode() shouldBe 200
+        }
+        val report = json(reportAnswer).hcursor
+        report.downField("totals").get[Long]("runs") shouldBe Right(runs)
+        val groups = report.get[Vector[Json]]("groups").getOrElse(Vector.empty)
         groups.map(_.hcursor.get[Long]("runs").getOrElse(0L)).sum shouldBe runs - verdicts.head
+        groups.foreach(group => group.hcursor.get[Vector[String]]("runIds").getOrElse(Vector.empty) should not be empty)
+        // One row for each hour of the time range, and together they hold every run.
+        val hours = report.get[Vector[Json]]("hours").getOrElse(Vector.empty)
+        hours.map(_.hcursor.get[String]("hour").getOrElse("")) shouldBe Vector("2026120100", "2026120101")
+        hours.map(_.hcursor.downField("counts").get[Long]("runs").getOrElse(0L)).sum shouldBe runs
+        // Both hours were pulled for this replay, so the time of their pulls is the pull time of the report.
+        report.downField("timings").get[Long]("syncMs") shouldBe
+          Right(hours.map(_.hcursor.get[Long]("syncMs").getOrElse(-1L)).sum)
+        report.downField("coverage").get[Boolean]("measured") shouldBe Right(true)
+        report.downField("coverage").get[Vector[Json]]("files").map(_.size) shouldBe Right(1)
+        report.get[Vector[Json]]("resources").map(_.nonEmpty) shouldBe Right(true)
+        report.downField("settings").get[String]("runTimeLimitMs").map(_.nonEmpty) shouldBe Right(true)
 
-        // The full report is the page of the framework.
-        val page = done.hcursor.downField("report").get[String]("page").getOrElse(fail("the report has no page"))
-        val report = get(app.port, page)
-        report.statusCode() shouldBe 200
-        report.headers().firstValue("Content-Type").orElse("") should startWith("text/html")
-        report.body() should include("Replay report")
+        // The same report is there as the page of the framework.
+        val page = report.get[String]("page").getOrElse(fail("the report has no page"))
+        val reportPage = get(app.port, page)
+        reportPage.statusCode() shouldBe 200
+        reportPage.headers().firstValue("Content-Type").orElse("") should startWith("text/html")
+        reportPage.body() should include("Replay report")
 
-        // The list shows the replay with its result.
+        // The list shows the replay with its result and with the user who started it.
         val listed = json(get(app.port, "/api/replays")).hcursor.downArray
         listed.get[String]("id") shouldBe Right(id)
         listed.downField("totals").get[Long]("runs") shouldBe Right(runs)
+        listed.get[Option[String]]("startedBy") shouldBe Right(Some(TestData.User))
+        // A replay that is done has no hours so far any more.
+        listed.get[Option[Json]]("hoursSoFar") shouldBe Right(None)
 
         // What the App wrote is all under its home folder: the pulled runs, the log of each step, and the report.
         Files.isDirectory(home.resolve("data").resolve("store").resolve("fixture")) shouldBe true
